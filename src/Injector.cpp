@@ -444,7 +444,7 @@ namespace SUII::Injector
 			if (changed) {
 				Redraw(a_list);
 			}
-			if (changed && Settings::Get().debugLog) {
+			if (changed) {  // only when StarUI hands the list new entries, so it stays short
 				REX::INFO("{}: {} retagged {} of {} entries ({} with rules)", a_menu.name, a_ref.path, changed, count, matched);
 			}
 			return changed;
