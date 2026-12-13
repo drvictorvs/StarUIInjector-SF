@@ -481,7 +481,18 @@ namespace SUII::Injector
 				a_ref.lastCount = std::numeric_limits<std::uint32_t>::max();  // look again next frame
 			}
 			if (changed) {
-				Redraw(a_menu, a_ref, a_list);
+				// The list's own full update (Update is protected; the public UpdateContainerRect
+				// recomputes the list's rectangle from its border, which doesn't change, then calls it):
+				// StarUI's onItemListUpdate, which rebuilds the subcategory sidebar from the entries' tags
+				// and re-sorts, then every visible row through the list's UpdateEntryClip.
+				if (a_list.Invoke("UpdateContainerRect")) {
+					if (Settings::Get().debugLog) {
+						REX::INFO("{}: {} refreshed through UpdateContainerRect", a_menu.name, a_ref.path);
+					}
+				} else {
+					REX::WARN("{}: {} UpdateContainerRect failed; redrawing the rows only", a_menu.name, a_ref.path);
+					Redraw(a_menu, a_ref, a_list);
+				}
 			}
 			if (changed) {  // only when StarUI hands the list new entries, so it stays short
 				REX::INFO("{}: {} retagged {} of {} entries ({} with rules)", a_menu.name, a_ref.path, changed, count, matched);
