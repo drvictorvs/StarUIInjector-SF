@@ -1,0 +1,140 @@
+# Builds the plugin on every push and pull request. On a push to main, when the version in
+# xmake.lua has no release yet, it also publishes the mod as a GitHub release (tag v<version>),
+# with the commits since the previous release as its notes. Run by hand (Actions > build > Run
+# workflow) on main, it replaces the zip of the version's existing release with a fresh build.
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # creating the release and its tag
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # OSF's fork of CommonLibSF, at the commit the plugin is checked against. Update it here (and in
+  # the README) when moving to a newer one.
+  COMMONLIBSF_REPO: ozooma10/commonlibsf
+  COMMONLIBSF_REF: 42425651185684675b7d31d503f1b38eeb6753d3
+
+jobs:
+  build:
+    # Visual Studio 2026 (toolset v145), the one the plugin is developed and tested with. The DLL uses
+    # the shared C++ runtime, so players need a Visual C++ runtime at least as new as this toolset.
+    runs-on: windows-latest
+    steps:
+      - name: Check out the plugin
+        uses: actions/checkout@v5
+        with:
+          path: StarUIInjector-SF
+          fetch-depth: 0  # tags and history, for the release notes
+
+      # xmake.lua includes it as ../commonlibsf.
+      - name: Check out CommonLibSF
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.COMMONLIBSF_REPO }}
+          ref: ${{ env.COMMONLIBSF_REF }}
+          path: commonlibsf
+          submodules: recursive
+
+      - name: Set up xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Cache xmake packages
+        uses: actions/cache@v5
+        with:
+          path: ~/AppData/Local/.xmake/packages
+          key: xmake-packages-${{ runner.os }}-vs2026-${{ env.COMMONLIBSF_REF }}
+
+      - name: Read the version
+        id: version
+        shell: bash
+        working-directory: StarUIInjector-SF
+        run: |
+          version=$(sed -n 's/^set_version("\([^"]*\)").*/\1/p' xmake.lua)
+          if [ -z "$version" ]; then
+            echo "::error file=xmake.lua::no set_version(\"...\") found"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version"
+
+      - name: Configure
+        working-directory: StarUIInjector-SF
+        run: xmake config -c -y --mode=releasedbg --toolchain=msvc
+
+      - name: Build
+        working-directory: StarUIInjector-SF
+        run: xmake build -y -v
+
+      # The build copies the DLL and its PDB next to the INI, so dist/Data is the whole mod.
+      - name: Package
+        id: package
+        shell: bash
+        working-directory: StarUIInjector-SF/dist
+        run: |
+          for file in Data/SFSE/Plugins/StarUIInjectorSF.dll Data/SFSE/Plugins/StarUIInjectorSF.pdb Data/SFSE/Plugins/StarUIInjectorSF.ini \
+                      Data/SFSE/Plugins/StarUIInjector/RealFuel.ini; do
+            if [ ! -f "$file" ]; then
+              echo "::error::$file is missing from the package"
+              exit 1
+            fi
+          done
+          name="StarUIInjectorSF-${{ steps.version.outputs.version }}.zip"
+          7z a -tzip "../../$name" Data > /dev/null
+          7z l "../../$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v6
+        with:
+          name: StarUIInjectorSF-${{ steps.version.outputs.version }}
+          path: ${{ steps.package.outputs.name }}
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        working-directory: StarUIInjector-SF
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP: ${{ github.workspace }}/${{ steps.package.outputs.name }}
+        run: |
+          tag="v$VERSION"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              gh release upload "$tag" "$ZIP" --clobber
+              echo "Replaced the zip of release $tag"
+            else
+              echo "Release $tag already exists: nothing to publish (bump the version in xmake.lua for a new one)"
+            fi
+            exit 0
+          fi
+          previous=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$tag" | head -n 1 || true)
+          {
+            if [ -n "$previous" ]; then
+              echo "Changes since $previous:"
+              echo
+              git log --no-merges --format='- %s' "$previous..$GITHUB_SHA"
+              echo
+              echo "Full changelog: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$tag"
+            else
+              echo "Changes:"
+              echo
+              git log --no-merges --format='- %s' -n 10 "$GITHUB_SHA"
+            fi
+            echo
+            echo "Install with a mod manager, or extract into Starfield's folder (the archive holds Data/SFSE/Plugins). Requires SFSE, Address Library for SFSE Plugins and StarUI Inventory; see the README."
+          } > notes.md
+          gh release create "$tag" "$ZIP" --target "$GITHUB_SHA" --title "StarUI Injector SF $VERSION" --notes-file notes.md
