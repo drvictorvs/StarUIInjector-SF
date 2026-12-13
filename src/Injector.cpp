@@ -336,8 +336,9 @@ namespace SUII::Injector
 			}
 		}
 
-		// Redraws the rows on screen the way the list does (BSScrollingContainer.UpdateEntryClip, which
-		// is protected): the row's SetEntryText, then StarUI's hook, which draws the tag icon.
+		// Redraws the rows on screen the way the list does (its UpdateEntryClip, which is protected): the
+		// row's SetEntryText, StarUI's hook, and for StarUI's column rows (CList.UpdateEntryClip) the row's
+		// colsExtension.updateColumns(data), whose callback (InvItemColed.updateCols) draws the tag icon.
 		void Redraw(MenuState& a_menu, const ListRef& a_ref, Value& a_list)
 		{
 			Value mod, clips;
@@ -350,7 +351,7 @@ namespace SUII::Injector
 				return;
 			}
 			const auto    n = UInt(clips).value_or(0);
-			std::uint32_t noClip = 0, noIndex = 0, noData = 0, textFailed = 0, hookFailed = 0, drawn = 0;
+			std::uint32_t noClip = 0, noIndex = 0, noData = 0, textFailed = 0, hookFailed = 0, columns = 0, columnsFailed = 0, drawn = 0;
 			for (std::uint32_t i = 0; i < n && i < 256; ++i) {
 				const Value clipArgs[]{ Value(static_cast<std::int32_t>(i)), Value(false) };
 				Value       clip, index, data;
@@ -373,11 +374,19 @@ namespace SUII::Injector
 				if (!mod.Invoke("eventEntryAfterSetEntryText", nullptr, hookArgs, 2)) {
 					++hookFailed;
 				}
+				Value extension;
+				if (clip.GetMember("colsExtension", &extension) && extension.IsObject()) {
+					if (extension.Invoke("updateColumns", nullptr, &data, 1)) {
+						++columns;
+					} else {
+						++columnsFailed;
+					}
+				}
 				++drawn;
 			}
 			if (Settings::Get().debugLog) {
-				REX::INFO("{}: {} redraw: {} row clips, {} redrawn; no clip {}, no index {}, no data {}, SetEntryText failed {}, StarUI hook failed {}",
-					a_menu.name, a_ref.path, n, drawn, noClip, noIndex, noData, textFailed, hookFailed);
+				REX::INFO("{}: {} redraw: {} row clips, {} redrawn ({} with columns); no clip {}, no index {}, no data {}, SetEntryText failed {}, StarUI hook failed {}, updateColumns failed {}",
+					a_menu.name, a_ref.path, n, drawn, columns, noClip, noIndex, noData, textFailed, hookFailed, columnsFailed);
 			}
 		}
 
