@@ -4,7 +4,7 @@ An SFSE plugin for Starfield that gives items their own icons in [StarUI Invento
 
 StarUI Inventory picks each item's icon from a tag. It knows the tags of the game's own items by their FormIDs; items from other mods get the icon of their category (the aid cross, the pistol, the note). This plugin reads rule files that name items by plugin and FormID and the tag each should have, and sets those tags in StarUI's inventory, container and barter menus while they are open. It replaces none of StarUI's files, so StarUI can update without anything to rebuild.
 
-Status: 0.1.0, untested in game. This version also logs what StarUI shows for every item (see `bProbeLog`), to check that the plugin reaches StarUI's menus.
+Status: early (0.1.x), being tested in game. It also logs what StarUI shows for every item (see `bProbeLog`).
 
 Requires [SFSE](https://www.nexusmods.com/starfield/mods/106), [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256) and StarUI Inventory. Built for Starfield 1.16.244. No plugin (ESM/ESP) needed.
 
@@ -37,14 +37,14 @@ To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log
 `Data\SFSE\Plugins\StarUIInjectorSF.ini`:
 
 - `bEnabled`: 0 keeps the plugin from loading.
-- `bProbeLog`: the first time each of the inventory, container and barter menus opens in a game session, log every item in it: its FormID, plugin and FormID within it, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per menu.
+- `bProbeLog`: the first time each of the inventory, container and barter menus opens in a game session, log every item its lists show: its FormID, plugin and FormID within it, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per menu.
 - `bDebugLog`: log every item the plugin retags.
 
 The log is `StarUIInjectorSF.log` in `Documents\My Games\Starfield\SFSE\Logs`.
 
 ## How it works
 
-StarUI tags each entry of a list once, when the list gets its entries (`entry._starUIParsed`, with the tag and the tag's definition), and each row draws its icon from that tag. When one of the three menus is open, the plugin finds StarUI's tag table (`M8r.Starfield.Model.FormTags.tagsToClass`) and adds the rule files' tags to it, finds the menu's lists, sets the tag of every entry a rule names, and has the list redraw. It looks again when a list gets new entries, and every two seconds for entries the game changed in place. It does this right after the game advances its menus, on the thread that advances them. In a menu without StarUI's tag table, it does nothing.
+StarUI tags each entry of a list once, when the list gets its entries (`entry._starUIParsed`, with the tag and the tag's definition), and each row draws its icon from that tag. When one of the three menus is open, the plugin finds StarUI's tag table (`M8r.Starfield.Model.FormTags.tagsToClass`) and adds the rule files' tags to it. It finds the menu's lists (the game's `BSScrollingContainer` with StarUI's hook object), reads the entries shown through the list's public `entryCount` and `GetDataForEntry` (its entry arrays are protected, out of a native plugin's reach), sets the tag of every entry a rule names, and redraws the rows on screen the way the list does (the row's `SetEntryText`, then StarUI's `eventEntryAfterSetEntryText`). It looks again when a list shows other entries, and every half second. It does this right after the game advances its menus, on the thread that advances them. In a menu without StarUI's tag table, it does nothing.
 
 ## Build
 

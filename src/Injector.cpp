@@ -12,7 +12,6 @@ namespace SUII::Injector
 		using Clock = std::chrono::steady_clock;
 
 		constexpr auto kFormTags = "M8r.Starfield.Model.FormTags";
-		constexpr auto kMarker = "__starUIInjectorCount";  // set on a list's rawEntries once every entry is done
 
 		// How a menu's list is found again each time: a member path for GetVariable, or, when instance
 		// names don't resolve that way, the child indices from root.
@@ -21,6 +20,8 @@ namespace SUII::Injector
 			std::string               path;
 			std::vector<std::int32_t> indices;
 			bool                      byPath{ false };
+			std::uint32_t             lastCount{ std::numeric_limits<std::uint32_t>::max() };
+			Clock::time_point         lastPass{};
 		};
 
 		enum class TableAccess
@@ -43,7 +44,6 @@ namespace SUII::Injector
 			std::vector<ListRef> lists;
 			std::uint32_t        searches{ 0 };
 			Clock::time_point    lastSearch{};
-			Clock::time_point    lastFullPass{};
 			bool                 iconsChecked{ false };
 			bool                 probed{ false };  // once per game session
 			std::unordered_set<std::string> missingTags;
@@ -216,6 +216,16 @@ namespace SUII::Injector
 		}
 
 		// ------------------------------------------------------------------ finding the lists
+		// A Shared.AS3.BSScrollingContainer with StarUI's hook object. Native code only sees public
+		// members, and the list's entries (rawEntries, entryList) are protected, so the plugin goes
+		// through the public entryCount and GetDataForEntry(i), which read entryList: the entries of
+		// the category on screen.
+		bool IsList(const Value& a_object)
+		{
+			Value count, mod;
+			return a_object.GetMember("entryCount", &count) && UInt(count).has_value() && a_object.GetMember("mod", &mod) && mod.IsObject();
+		}
+
 		struct Search
 		{
 			std::vector<ListRef> found;
@@ -227,8 +237,7 @@ namespace SUII::Injector
 			if (--a_search.budget < 0) {
 				return;
 			}
-			Value entries;
-			if (a_object.GetMember("rawEntries", &entries) && entries.IsArray()) {
+			if (IsList(a_object)) {
 				a_search.found.push_back({ a_path, a_indices, false });
 				return;  // a list's entry clips hold no lists
 			}
@@ -286,9 +295,8 @@ namespace SUII::Injector
 			std::vector<std::int32_t> indices;
 			Walk(stage, "root", indices, 0, search);
 			for (auto& ref : search.found) {
-				Value byPath, entries;
-				ref.byPath = a_root->GetVariable(&byPath, ref.path.c_str()) && byPath.IsDisplayObject() && byPath.GetMember("rawEntries", &entries) &&
-				             entries.IsArray();
+				Value byPath;
+				ref.byPath = a_root->GetVariable(&byPath, ref.path.c_str()) && byPath.IsDisplayObject() && IsList(byPath);
 				Value list;
 				const std::string type = Resolve(a_root, ref, &list) ? ClassOf(list) : "?";
 				REX::INFO("{}: list {} {} (found by {})", a_menu.name, ref.path, type, ref.byPath ? "path" : "child indices");
@@ -328,35 +336,71 @@ namespace SUII::Injector
 			}
 		}
 
-		// Sets the rule tags on one list's entries. a_table gives StarUI's tag table (fetched only when a
-		// pass is needed). Returns how many entries changed.
-		template <class GetTable>
-		std::uint32_t Retag(MenuState& a_menu, Value& a_list, GetTable&& a_getTable, const ListRef& a_ref, bool a_force)
+		// Redraws the rows on screen the way the list does (BSScrollingContainer.UpdateEntryClip, which
+		// is protected): the row's SetEntryText, then StarUI's hook, which draws the tag icon.
+		void Redraw(Value& a_list)
 		{
-			Value entries;
-			if (!a_list.GetMember("rawEntries", &entries) || !entries.IsArray()) {
+			Value mod, clips;
+			if (!a_list.GetMember("mod", &mod) || !mod.IsObject() || !a_list.GetMember("totalEntryClips", &clips)) {
+				return;
+			}
+			const auto n = UInt(clips).value_or(0);
+			for (std::uint32_t i = 0; i < n && i < 256; ++i) {
+				const Value clipArgs[]{ Value(static_cast<std::int32_t>(i)), Value(false) };
+				Value       clip, index, data;
+				if (!a_list.Invoke("GetClipByIndex", &clip, clipArgs, 2) || !clip.IsDisplayObject()) {
+					continue;
+				}
+				if (!a_list.Invoke("GetEntryFromClipIndex", &index, clipArgs, 1) || UInt(index).value_or(0xFFFFFFFF) == 0xFFFFFFFF) {
+					continue;
+				}
+				if (!a_list.Invoke("GetDataForEntry", &data, &index, 1) || !data.IsObject()) {
+					continue;
+				}
+				clip.Invoke("SetEntryText", nullptr, &data, 1);
+				const Value hookArgs[]{ clip, data };
+				mod.Invoke("eventEntryAfterSetEntryText", nullptr, hookArgs, 2);
+			}
+		}
+
+		// Sets the rule tags on the entries of one list. a_getTable gives StarUI's tag table (fetched
+		// only when a pass is needed). Returns how many entries changed.
+		template <class GetTable>
+		std::uint32_t Retag(MenuState& a_menu, Value& a_list, GetTable&& a_getTable, ListRef& a_ref, Clock::time_point a_now)
+		{
+			Value countValue;
+			if (!a_list.GetMember("entryCount", &countValue)) {
 				return 0;
 			}
-			Value length, marker;
-			entries.GetMember("length", &length);
-			const auto count = UInt(length).value_or(0);
-			if (!a_force && entries.GetMember(kMarker, &marker) && UInt(marker) == count) {
-				return 0;  // nothing new since the last pass
+			const auto count = UInt(countValue).value_or(0);
+			// A pass when the list shows other entries (another category, items added or removed),
+			// and every half second for entries changed in place.
+			if (count == a_ref.lastCount && a_now - a_ref.lastPass < 500ms) {
+				return 0;
 			}
 			Value* table = a_getTable();
 			if (!table) {
 				return 0;
 			}
-			auto& a_table = *table;
-			Collect collect;
-			entries.VisitElements(&collect);
+			a_ref.lastCount = count;
+			a_ref.lastPass = a_now;
+
+			std::vector<Value> entries;
+			entries.reserve(count);
+			for (std::uint32_t i = 0; i < count; ++i) {
+				const Value index(static_cast<std::int32_t>(i));
+				Value       entry;
+				if (a_list.Invoke("GetDataForEntry", &entry, &index, 1)) {
+					entries.push_back(entry);
+				}
+			}
 
 			if (Settings::Get().probeLog && !a_menu.probed) {
-				Probe(a_menu, a_ref, collect.items);
+				Probe(a_menu, a_ref, entries);
 			}
 
 			std::uint32_t changed = 0, unparsed = 0, matched = 0;
-			for (auto& entry : collect.items) {
+			for (auto& entry : entries) {
 				if (!entry.IsObject()) {
 					continue;
 				}
@@ -372,7 +416,7 @@ namespace SUII::Injector
 				}
 				++matched;
 				if (!entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
-					++unparsed;  // StarUI hasn't tagged it yet; the next pass will
+					++unparsed;  // StarUI hasn't tagged it yet; a later pass will
 					continue;
 				}
 				Value tag;
@@ -381,7 +425,7 @@ namespace SUII::Injector
 					continue;
 				}
 				Value def;
-				if (!a_table.GetMember(*want, &def) || !def.IsObject()) {
+				if (!table->GetMember(*want, &def) || !def.IsObject()) {
 					if (a_menu.missingTags.insert(*want).second) {
 						REX::WARN("{}: no tag \"{}\" in StarUI's table or the rule files ({})", a_menu.name, *want, Rules::Describe(*id));
 					}
@@ -394,14 +438,14 @@ namespace SUII::Injector
 					REX::INFO("{}: {:08X} ({}) \"{}\" -> \"{}\"", a_menu.name, *id, Rules::Describe(*id), Str(tag), *want);
 				}
 			}
-			if (unparsed == 0) {
-				entries.SetMember(kMarker, Value(count));
+			if (unparsed) {
+				a_ref.lastCount = std::numeric_limits<std::uint32_t>::max();  // look again next frame
 			}
 			if (changed) {
-				a_list.Invoke("InvalidateData");
-				if (Settings::Get().debugLog) {
-					REX::INFO("{}: {} retagged {} of {} entries ({} with rules)", a_menu.name, a_ref.path, changed, count, matched);
-				}
+				Redraw(a_list);
+			}
+			if (changed && Settings::Get().debugLog) {
+				REX::INFO("{}: {} retagged {} of {} entries ({} with rules)", a_menu.name, a_ref.path, changed, count, matched);
 			}
 			return changed;
 		}
@@ -479,20 +523,14 @@ namespace SUII::Injector
 				CheckIcons(a_menu, formTags);
 			}
 
-			// A full pass every 2 seconds catches entries the game changed in place; in between, only
-			// lists whose entries changed are looked at.
-			const bool force = now - a_menu.lastFullPass > 2s;
-			if (force) {
-				a_menu.lastFullPass = now;
-			}
 			bool anyList = false;
-			for (const auto& ref : a_menu.lists) {
+			for (auto& ref : a_menu.lists) {
 				Value list;
 				if (!Resolve(root, ref, &list)) {
 					continue;
 				}
 				anyList = true;
-				Retag(a_menu, list, getTable, ref, force);
+				Retag(a_menu, list, getTable, ref, now);
 			}
 			if (Settings::Get().probeLog && !a_menu.probed && anyList) {
 				a_menu.probed = true;
