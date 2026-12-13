@@ -12,7 +12,7 @@ namespace SUII::Injector
 		using Clock = std::chrono::steady_clock;
 
 		constexpr auto kFormTags = "M8r.Starfield.Model.FormTags";
-		constexpr auto kParsedItem = "M8r.Starfield.Model.ParsedItem";
+		constexpr auto kDataManager = "Shared.AS3.Data.BSUIDataManager";
 		constexpr auto kIconBase = "M8r.Starfield.Gfx.IconBaseAdapt";  // only StarUI's icon library defines it
 
 		// How a menu's list is found again each time: a member path for GetVariable, or, when instance
@@ -24,7 +24,7 @@ namespace SUII::Injector
 			bool                      byPath{ false };
 			std::uint32_t             lastCount{ std::numeric_limits<std::uint32_t>::max() };
 			Clock::time_point         lastPass{};
-			bool                      hookTried{ false };
+			bool                      items{ false };  // has shown entries with a uFormID
 		};
 
 		enum class TableAccess
@@ -59,8 +59,8 @@ namespace SUII::Injector
 			const char*          name;
 			const void*          movie{ nullptr };  // identity only, never dereferenced
 			const void*          movieRoot{ nullptr };  // the movie's ASMovieRootBase, identity only
-			bool                 initHookLogged{ false };
-			bool                 updateHookLogged{ false };
+			bool                 subscribed{ false };
+			bool                 dataLogged{ false };
 			Clock::time_point    openedAt{};
 			bool                 checked{ false };
 			bool                 starUI{ false };
@@ -388,7 +388,8 @@ namespace SUII::Injector
 			a_menu.library = ref;
 			REX::INFO("{}: StarUI's icon library is {} ({}, found by {})", a_menu.name, ref.path, search.url, ref.byPath ? "path" : "child indices");
 
-			// URLs next to StarUI's own library first, then relative to the menu.
+			// URLs relative to the menu (Interface/) first, which is how the game loads them, then next to
+			// StarUI's own library as its URL is written.
 			std::string base;
 			if (const auto slash = search.url.find_last_of("/\\"); slash != std::string::npos) {
 				base = search.url.substr(0, slash + 1);
@@ -396,11 +397,9 @@ namespace SUII::Injector
 			for (const auto& file : Rules::IconLibraries()) {
 				IconLoad load;
 				load.file = file;
-				if (!base.empty()) {
+				load.urls.push_back("StarUIInjector/" + file);
+				if (!base.empty() && base + "StarUIInjector/" + file != load.urls.front()) {
 					load.urls.push_back(base + "StarUIInjector/" + file);
-				}
-				if (load.urls.empty() || load.urls.front() != "StarUIInjector/" + file) {
-					load.urls.push_back("StarUIInjector/" + file);
 				}
 				a_menu.loads.push_back(std::move(load));
 			}
@@ -650,10 +649,8 @@ namespace SUII::Injector
 			std::uint32_t unparsed{ 0 };
 		};
 
-		// Gives one entry its rule tag, if it has one. An entry StarUI hasn't parsed yet is left for
-		// later, unless a_root is given: then the plugin gives it StarUI's ParsedItem itself, and
-		// StarUI's parser, which skips entries that have one, keeps the plugin's tag.
-		void TagEntry(MenuState& a_menu, Value& a_entry, Value& a_table, TagCounts& a_counts, Root* a_root = nullptr)
+		// Gives one entry its rule tag, if it has one and StarUI has parsed it.
+		void TagEntry(MenuState& a_menu, Value& a_entry, Value& a_table, TagCounts& a_counts)
 		{
 			if (!a_entry.IsObject()) {
 				return;
@@ -669,24 +666,12 @@ namespace SUII::Injector
 				return;
 			}
 			++a_counts.matched;
-			bool created = false;
 			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
-				if (!a_root) {
-					++a_counts.unparsed;  // StarUI hasn't tagged it yet; a later pass will
-					if (Settings::Get().debugLog) {
-						REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
-					}
-					return;
+				++a_counts.unparsed;  // StarUI hasn't tagged it yet; a later pass will
+				if (Settings::Get().debugLog) {
+					REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
 				}
-				a_root->CreateObject(&parsed, kParsedItem);
-				if (!parsed.IsObject()) {
-					if (a_menu.missingTags.insert(kParsedItem).second) {
-						REX::WARN("{}: could not create a {}; items are tagged after StarUI's parser instead", a_menu.name, kParsedItem);
-					}
-					++a_counts.unparsed;
-					return;
-				}
-				created = true;
+				return;
 			}
 			Value tag;
 			parsed.GetMember("tag", &tag);
@@ -702,50 +687,53 @@ namespace SUII::Injector
 			}
 			const bool setTag = parsed.SetMember("tag", Value(want->c_str()));
 			const bool setDef = parsed.SetMember("tagDef", def);
-			if (created && !a_entry.SetMember("_starUIParsed", parsed)) {
-				if (Settings::Get().debugLog) {
-					REX::INFO("{}: {:08X} ({}): could not give the entry a ParsedItem", a_menu.name, *id, Rules::Describe(*id));
-				}
-				++a_counts.unparsed;
-				return;
-			}
 			++a_counts.changed;
 			if (Settings::Get().debugLog) {
 				Value after, name;
 				parsed.GetMember("tag", &after);
 				a_entry.GetMember("sName", &name);
 				REX::INFO("{}: {:08X} ({}) \"{}\" tag {} -> \"{}\" (write tag {}, tagDef {}; reads back \"{}\")", a_menu.name, *id,
-					Rules::Describe(*id), Str(name), created ? "<before StarUI's parser>" : "\"" + Str(tag) + "\"", *want, setTag ? "ok" : "FAILED",
+					Rules::Describe(*id), Str(name), "\"" + Str(tag) + "\"", *want, setTag ? "ok" : "FAILED",
 					setDef ? "ok" : "FAILED", Str(after));
 			}
 		}
 
-		// ------------------------------------------------------------------ hooks in StarUI's list events
-		// StarUI handles two of a list's events through public Function slots on the list's mod object:
-		//  - mod.onListInitializeEntries(list): the list got new entries (InitializeEntries, from the
-		//    menu's data callback). StarUI's handler runs its parser, which gives every entry without a
-		//    _starUIParsed one, then filters and sorts. The list then updates (InvalidateData -> Update).
-		//  - mod.onListUpdate(list): the start of every update, before any row is drawn. StarUI's handler
-		//    builds the subcategory sidebar from the entries' tags and sorts.
-		// The plugin puts a native function in each slot. Before StarUI's parser runs, it gives the items
-		// with rules a _starUIParsed of its own (StarUI's parser skips those), so they get the rule's tag
-		// from the start; before each update it checks the entries again. Then it calls StarUI's handler,
-		// kept on the native function's object (kOriginal).
-		constexpr auto kOriginal = "__starUIInjectorOriginal";
+		// ------------------------------------------------------------------ the menus' data updates
+		// A menu gets its items through Shared.AS3.Data.BSUIDataManager.Subscribe(name, handler): on each
+		// update the menu's handler hands the list the new entries (InitializeEntries), StarUI tags them
+		// and the list draws, all at once. The plugin subscribes a native function to the same data after
+		// the menu has; the data's listeners run in the order they were added, so the plugin's runs right
+		// after the menu's, in the same dispatch, before the frame is shown: it sets the rule tags and has
+		// the list update itself, and StarUI's own icons never reach the screen.
+		//
+		// (StarUI's list events, mod.onListInitializeEntries and mod.onListUpdate, can't be wrapped from
+		// a native plugin: they hold StarUI's private methods as closures, and a native plugin can't call
+		// a closure through CommonLibSF's GFx Value.)
 
 		// The arrays the menus hand their item list (InitializeEntries(data.aItems)); the menus keep the
 		// data objects in these public members, so every entry can be tagged, not just the ones shown.
 		constexpr std::array kDataObjects{ "PlayerInventoryData", "ContainerInventoryData", "ShipInventoryData", "VendorInventoryData" };
 
+		// The BSUIDataManager data each menu takes its items from.
+		std::vector<const char*> DataNames(const MenuState& a_menu)
+		{
+			const std::string_view name = a_menu.name;
+			if (name == "InventoryMenu") {
+				return { "PlayerInventoryData" };
+			}
+			if (name == "ContainerMenu") {
+				return { "PlayerContainerInventoryData", "PlayerShipContainerInventoryData", "ContainerInventoryData" };
+			}
+			return { "PlayerContainerInventoryData", "ContainerInventoryData", "ShipInventoryData", "BuyBackContainerInventoryData" };
+		}
+
 		// Tags the menu's items: every entry in the menu's data arrays and the entries the list shows.
-		// With a_create, entries StarUI hasn't parsed get a ParsedItem from the plugin.
-		std::uint32_t TagList(MenuState& a_menu, Root* a_root, Value& a_list, bool a_create, const char* a_when)
+		std::uint32_t TagList(MenuState& a_menu, Root* a_root, Value& a_list, const char* a_when)
 		{
 			Value formTags, table;
 			if (!TagTable(a_root, a_menu, &formTags, &table, nullptr)) {
 				return 0;
 			}
-			Root*       create = a_create ? a_root : nullptr;
 			TagCounts   counts;
 			std::size_t seen = 0;
 			Value       parent;
@@ -766,7 +754,7 @@ namespace SUII::Injector
 							break;
 						}
 						++seen;
-						TagEntry(a_menu, entry, table, counts, create);
+						TagEntry(a_menu, entry, table, counts);
 					}
 				}
 			}
@@ -778,7 +766,7 @@ namespace SUII::Injector
 					const Value index(static_cast<std::int32_t>(i));
 					Value       entry;
 					if (a_list.Invoke("GetDataForEntry", &entry, &index, 1)) {
-						TagEntry(a_menu, entry, table, counts, create);
+						TagEntry(a_menu, entry, table, counts);
 					}
 				}
 			}
@@ -788,108 +776,63 @@ namespace SUII::Injector
 			return counts.changed;
 		}
 
-		enum class Hook
+		void DataUpdated(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
 		{
-			kInitialize,  // mod.onListInitializeEntries
-			kUpdate       // mod.onListUpdate
-		};
-
-		constexpr const char* SlotOf(Hook a_hook) { return a_hook == Hook::kInitialize ? "onListInitializeEntries" : "onListUpdate"; }
-
-		void RunHook(Hook a_hook, const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
-		{
-			Value list = a_params.argCount > 0 && a_params.args ? a_params.args[0] : Value();
-			if (!list.IsObject()) {
-				return;
-			}
 			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
 			auto* menu = MenuFor(a_params.movie, root);
-			if (menu && root && menu->tagsAdded) {
-				auto& logged = a_hook == Hook::kInitialize ? menu->initHookLogged : menu->updateHookLogged;
-				if (!logged) {
-					logged = true;
-					REX::INFO("{}: StarUI's {} went through the plugin", menu->name, SlotOf(a_hook));
-				}
-				if (a_hook == Hook::kInitialize) {
-					TagList(*menu, root, list, true, "before StarUI's parser");
-				} else {
-					TagList(*menu, root, list, false, "before the list's update");
-				}
+			if (!menu || !root || !menu->tagsAdded) {
+				return;
 			}
-			Value mod, self, original;
-			if (list.GetMember("mod", &mod) && mod.IsObject() && mod.GetMember(SlotOf(a_hook), &self) && self.IsObject() &&
-				self.GetMember(kOriginal, &original) && original.IsObject()) {
-				std::vector<Value> args;
-				args.reserve(a_params.argCount + 1);
-				args.emplace_back(nullptr);
-				for (std::uint32_t i = 0; i < a_params.argCount; ++i) {
-					args.push_back(a_params.args[i]);
+			if (!menu->dataLogged) {
+				menu->dataLogged = true;
+				REX::INFO("{}: the menu's data updates reach the plugin", menu->name);
+			}
+			const bool anyItems = std::ranges::any_of(menu->lists, [](const ListRef& a_ref) { return a_ref.items; });
+			for (const auto& ref : menu->lists) {
+				if (anyItems && !ref.items) {
+					continue;  // a list of categories or mods
 				}
-				original.Invoke("call", a_params.ret, args.data(), args.size());
+				Value list;
+				if (!Resolve(root, ref, &list)) {
+					continue;
+				}
+				if (TagList(*menu, root, list, "right after the menu's data update") > 0) {
+					list.Invoke("UpdateContainerRect");
+				}
 			}
 		}
 
-		template <Hook H>
-		class HookFunction : public RE::Scaleform::GFx::FunctionHandler
+		class DataFunction : public RE::Scaleform::GFx::FunctionHandler
 		{
 		public:
-			void Call(const Params& a_params) override { RunHook(H, a_params); }
+			void Call(const Params& a_params) override { DataUpdated(a_params); }
 		};
 
-		RE::Scaleform::GFx::FunctionHandler* HookHandler(Hook a_hook)
+		DataFunction* DataHandler()
 		{
-			// Never released: menus keep references to them.
-			static auto* initialize = new HookFunction<Hook::kInitialize>();
-			static auto* update = new HookFunction<Hook::kUpdate>();
-			return a_hook == Hook::kInitialize ? static_cast<RE::Scaleform::GFx::FunctionHandler*>(initialize) : update;
+			// Never released: the menus' data keeps references to it.
+			static auto* function = new DataFunction();
+			return function;
 		}
 
-		// Puts a native function in one of the list's mod slots, with StarUI's handler kept on it.
-		bool HookSlot(Root* a_root, MenuState& a_menu, const ListRef& a_ref, Value& a_mod, Hook a_hook)
+		void Subscribe(Root* a_root, MenuState& a_menu)
 		{
-			const auto* slot = SlotOf(a_hook);
-			Value       original;
-			if (!a_mod.GetMember(slot, &original) || !original.IsObject()) {
-				return false;  // StarUI has no handler there on this list
-			}
-			Value already;
-			if (original.GetMember(kOriginal, &already) && already.IsObject()) {
-				return true;  // hooked before
-			}
-			Value function, kept, now;
-			a_root->CreateFunction(&function, HookHandler(a_hook), nullptr);
-			if (!function.IsObject() || !function.SetMember(kOriginal, original) || !function.GetMember(kOriginal, &kept) || !kept.IsObject()) {
-				REX::WARN("{}: {}: couldn't keep StarUI's {} on a native function (type {})", a_menu.name, a_ref.path, slot,
-					static_cast<std::int32_t>(function.GetType()));
-				return false;
-			}
-			if (!a_mod.SetMember(slot, function) || !a_mod.GetMember(slot, &now) || !now.GetMember(kOriginal, &kept) || !kept.IsObject()) {
-				REX::WARN("{}: {}: couldn't put the plugin's function in StarUI's {}", a_menu.name, a_ref.path, slot);
-				return false;
-			}
-			REX::INFO("{}: {}: hooked StarUI's {}", a_menu.name, a_ref.path, slot);
-			return true;
-		}
-
-		void HookList(Root* a_root, MenuState& a_menu, ListRef& a_ref, Value& a_list)
-		{
-			a_ref.hookTried = true;
-			Value mod;
-			if (!a_list.GetMember("mod", &mod) || !mod.IsObject()) {
+			a_menu.subscribed = true;
+			Value manager;
+			if (!a_root->GetVariable(&manager, kDataManager) || !manager.IsObject()) {
+				REX::WARN("{}: no {}; tags are set after StarUI draws instead", a_menu.name, kDataManager);
 				return;
 			}
-			const bool initialize = HookSlot(a_root, a_menu, a_ref, mod, Hook::kInitialize);
-			const bool update = HookSlot(a_root, a_menu, a_ref, mod, Hook::kUpdate);
-			if (!initialize && !update) {
-				return;
-			}
-			if (!initialize || !update) {
-				REX::WARN("{}: {}: only one of StarUI's list events is hooked; some items may show StarUI's icon briefly", a_menu.name,
-					a_ref.path);
-			}
-			// Tag what the list holds now and let it update itself once.
-			if (TagList(a_menu, a_root, a_list, false, "already in the list") > 0) {
-				a_list.Invoke("UpdateContainerRect");
+			Value function;
+			a_root->CreateFunction(&function, DataHandler(), nullptr);
+			for (const auto* name : DataNames(a_menu)) {
+				const Value args[]{ Value(name), function };
+				Value       result;
+				if (manager.Invoke("Subscribe", &result, args, 2)) {
+					REX::INFO("{}: following the menu's data \"{}\"", a_menu.name, name);
+				} else {
+					REX::WARN("{}: could not subscribe to the menu's data \"{}\"", a_menu.name, name);
+				}
 			}
 		}
 
@@ -976,6 +919,16 @@ namespace SUII::Injector
 				Value       entry;
 				if (a_list.Invoke("GetDataForEntry", &entry, &index, 1)) {
 					entries.push_back(entry);
+				}
+			}
+
+			if (!a_ref.items) {
+				for (auto& entry : entries) {
+					Value fid;
+					if (entry.IsObject() && entry.GetMember("uFormID", &fid) && UInt(fid)) {
+						a_ref.items = true;
+						break;
+					}
 				}
 			}
 
@@ -1113,10 +1066,10 @@ namespace SUII::Injector
 					continue;
 				}
 				anyList = true;
-				if (!ref.hookTried) {
-					HookList(root, a_menu, ref, list);
-				}
 				Retag(a_menu, list, getTable, ref, now);
+			}
+			if (anyList && !a_menu.subscribed) {
+				Subscribe(root, a_menu);
 			}
 			if (!anyList) {
 				a_menu.lists.clear();  // look for them again
