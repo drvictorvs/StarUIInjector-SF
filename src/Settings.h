@@ -8,7 +8,7 @@ namespace SUII
 		bool          enabled{ true };
 		bool          probeLog{ true };   // log what StarUI shows for each item, the first time each menu opens
 		std::uint32_t probeLimit{ 400 };  // at most this many items per menu in that log
-		bool          debugLog{ false };  // log every retagged item and every list refresh
+		bool          debugLog{ true };  // log every retagged item and every list refresh
 
 		static Settings& Get()
 		{

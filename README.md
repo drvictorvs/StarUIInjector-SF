@@ -30,15 +30,15 @@ StarUI's icon classes: `Cats.Aids`, `Cats.All`, `Cats.Ammo`, `Cats.Apparel`, `Ca
 
 The plugin comes with rule files for Real Fuel - Immersive Exploration, Claimable POIs, Summoning of Ship - Ship Remote Control, The Gang's All Here and Gergel Ebanex.
 
-To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log lists every item in it.
+To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log lists every item its lists show.
 
 ## Settings
 
 `Data\SFSE\Plugins\StarUIInjectorSF.ini`:
 
 - `bEnabled`: 0 keeps the plugin from loading.
-- `bProbeLog`: the first time each of the inventory, container and barter menus opens in a game session, log every item its lists show: its FormID, plugin and FormID within it, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per menu.
-- `bDebugLog`: log every item the plugin retags.
+- `bProbeLog`: the first time each list of the inventory, container and barter menus shows items in a game session, log every item in it: its FormID, plugin and FormID within it, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per list.
+- `bDebugLog` (on by default while the plugin is being tested): log every item the plugin retags, whether StarUI kept the new tag, and how many rows were redrawn.
 
 The log is `StarUIInjectorSF.log` in `Documents\My Games\Starfield\SFSE\Logs`.
 

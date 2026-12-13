@@ -45,7 +45,7 @@ namespace SUII::Injector
 			std::uint32_t        searches{ 0 };
 			Clock::time_point    lastSearch{};
 			bool                 iconsChecked{ false };
-			bool                 probed{ false };  // once per game session
+			std::unordered_set<std::string> probed;  // lists already probed (with item entries), once per game session
 			std::unordered_set<std::string> missingTags;
 		};
 
@@ -338,28 +338,46 @@ namespace SUII::Injector
 
 		// Redraws the rows on screen the way the list does (BSScrollingContainer.UpdateEntryClip, which
 		// is protected): the row's SetEntryText, then StarUI's hook, which draws the tag icon.
-		void Redraw(Value& a_list)
+		void Redraw(MenuState& a_menu, const ListRef& a_ref, Value& a_list)
 		{
 			Value mod, clips;
-			if (!a_list.GetMember("mod", &mod) || !mod.IsObject() || !a_list.GetMember("totalEntryClips", &clips)) {
+			if (!a_list.GetMember("mod", &mod) || !mod.IsObject()) {
+				REX::WARN("{}: {} redraw: no mod object", a_menu.name, a_ref.path);
 				return;
 			}
-			const auto n = UInt(clips).value_or(0);
+			if (!a_list.GetMember("totalEntryClips", &clips)) {
+				REX::WARN("{}: {} redraw: totalEntryClips unreadable", a_menu.name, a_ref.path);
+				return;
+			}
+			const auto    n = UInt(clips).value_or(0);
+			std::uint32_t noClip = 0, noIndex = 0, noData = 0, textFailed = 0, hookFailed = 0, drawn = 0;
 			for (std::uint32_t i = 0; i < n && i < 256; ++i) {
 				const Value clipArgs[]{ Value(static_cast<std::int32_t>(i)), Value(false) };
 				Value       clip, index, data;
 				if (!a_list.Invoke("GetClipByIndex", &clip, clipArgs, 2) || !clip.IsDisplayObject()) {
+					++noClip;
 					continue;
 				}
 				if (!a_list.Invoke("GetEntryFromClipIndex", &index, clipArgs, 1) || UInt(index).value_or(0xFFFFFFFF) == 0xFFFFFFFF) {
+					++noIndex;
 					continue;
 				}
 				if (!a_list.Invoke("GetDataForEntry", &data, &index, 1) || !data.IsObject()) {
+					++noData;
 					continue;
 				}
-				clip.Invoke("SetEntryText", nullptr, &data, 1);
+				if (!clip.Invoke("SetEntryText", nullptr, &data, 1)) {
+					++textFailed;
+				}
 				const Value hookArgs[]{ clip, data };
-				mod.Invoke("eventEntryAfterSetEntryText", nullptr, hookArgs, 2);
+				if (!mod.Invoke("eventEntryAfterSetEntryText", nullptr, hookArgs, 2)) {
+					++hookFailed;
+				}
+				++drawn;
+			}
+			if (Settings::Get().debugLog) {
+				REX::INFO("{}: {} redraw: {} row clips, {} redrawn; no clip {}, no index {}, no data {}, SetEntryText failed {}, StarUI hook failed {}",
+					a_menu.name, a_ref.path, n, drawn, noClip, noIndex, noData, textFailed, hookFailed);
 			}
 		}
 
@@ -395,8 +413,13 @@ namespace SUII::Injector
 				}
 			}
 
-			if (Settings::Get().probeLog && !a_menu.probed) {
-				Probe(a_menu, a_ref, entries);
+			// Probe each list the first time it shows items (lists are empty while the menu sets up).
+			if (Settings::Get().probeLog && !entries.empty() && !a_menu.probed.contains(a_ref.path)) {
+				Value fid;
+				if (entries.front().IsObject() && entries.front().GetMember("uFormID", &fid) && UInt(fid)) {
+					a_menu.probed.insert(a_ref.path);
+					Probe(a_menu, a_ref, entries);
+				}
 			}
 
 			std::uint32_t changed = 0, unparsed = 0, matched = 0;
@@ -417,6 +440,9 @@ namespace SUII::Injector
 				++matched;
 				if (!entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
 					++unparsed;  // StarUI hasn't tagged it yet; a later pass will
+					if (Settings::Get().debugLog) {
+						REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
+					}
 					continue;
 				}
 				Value tag;
@@ -431,18 +457,22 @@ namespace SUII::Injector
 					}
 					continue;
 				}
-				parsed.SetMember("tag", Value(want->c_str()));
-				parsed.SetMember("tagDef", def);
+				const bool setTag = parsed.SetMember("tag", Value(want->c_str()));
+				const bool setDef = parsed.SetMember("tagDef", def);
 				++changed;
 				if (Settings::Get().debugLog) {
-					REX::INFO("{}: {:08X} ({}) \"{}\" -> \"{}\"", a_menu.name, *id, Rules::Describe(*id), Str(tag), *want);
+					Value after, name;
+					parsed.GetMember("tag", &after);
+					entry.GetMember("sName", &name);
+					REX::INFO("{}: {:08X} ({}) \"{}\" tag \"{}\" -> \"{}\" (write tag {}, tagDef {}; reads back \"{}\")", a_menu.name, *id,
+						Rules::Describe(*id), Str(name), Str(tag), *want, setTag ? "ok" : "FAILED", setDef ? "ok" : "FAILED", Str(after));
 				}
 			}
 			if (unparsed) {
 				a_ref.lastCount = std::numeric_limits<std::uint32_t>::max();  // look again next frame
 			}
 			if (changed) {
-				Redraw(a_list);
+				Redraw(a_menu, a_ref, a_list);
 			}
 			if (changed) {  // only when StarUI hands the list new entries, so it stays short
 				REX::INFO("{}: {} retagged {} of {} entries ({} with rules)", a_menu.name, a_ref.path, changed, count, matched);
@@ -464,9 +494,9 @@ namespace SUII::Injector
 			auto*      root = movie->asMovieRoot.get();
 			const auto now = Clock::now();
 			if (a_menu.movie != movie.get()) {
-				const bool probed = a_menu.probed;
+				auto probed = std::move(a_menu.probed);
 				a_menu = MenuState{ a_menu.name };
-				a_menu.probed = probed;
+				a_menu.probed = std::move(probed);
 				a_menu.movie = movie.get();
 				a_menu.openedAt = now;
 			}
@@ -531,9 +561,6 @@ namespace SUII::Injector
 				}
 				anyList = true;
 				Retag(a_menu, list, getTable, ref, now);
-			}
-			if (Settings::Get().probeLog && !a_menu.probed && anyList) {
-				a_menu.probed = true;
 			}
 			if (!anyList) {
 				a_menu.lists.clear();  // look for them again
