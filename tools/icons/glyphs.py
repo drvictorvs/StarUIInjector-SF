@@ -209,6 +209,15 @@ def glasses():
     return unary_union([lens(2, 28.5), lens(35.5, 62), bridge, temple_l, temple_r])
 
 
+
+def boots():
+    upper = Polygon([(16, 4), (40, 4), (40, 33), (49, 37), (56, 42), (59, 47), (59, 51), (9, 51), (10, 42), (16, 38)])
+    upper = upper.buffer(2, quad_segs=R).buffer(-2, quad_segs=R)
+    cuff = Polygon([(8, 10.5), (48, 10.5), (48, 13.5), (8, 13.5)])
+    heel = rbox(9, 54, 24, 61.5, 1.5)
+    sole = rbox(28, 54, 61, 59.5, 2.5)
+    return unary_union([upper.difference(cuff), heel, sole])
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -227,6 +236,7 @@ GLYPHS = {
     "Hat": hat,
     "Watch": watch,
     "Glasses": glasses,
+    "Boots": boots,
 }
 
 
