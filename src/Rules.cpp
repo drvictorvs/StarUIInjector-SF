@@ -20,7 +20,17 @@ namespace SUII::Rules
 			std::uint32_t index{ 0 };
 		};
 
+		struct Pattern
+		{
+			std::string glob;  // lower case
+			std::string tag;
+			std::string source;
+		};
+
 		std::vector<Tag>                                 g_tags;
+		std::vector<Pattern>                             g_patterns;
+		std::unordered_map<std::uint32_t, const std::string*> g_matched;  // FormID -> pattern tag (nullptr: none)
+		std::vector<std::string>                         g_iconLibraries;
 		std::unordered_map<std::uint32_t, std::string>   g_items;    // runtime FormID -> tag
 		std::unordered_map<std::string, Plugin>          g_plugins;  // lower-case file name -> place in the load order
 		std::unordered_map<std::uint32_t, std::string>   g_full, g_medium, g_small;
@@ -116,19 +126,59 @@ namespace SUII::Rules
 			}
 		}
 
+		// StarUI's own icons are written Tags.X, Cats.X, Icon.X or Rarity.X (or a bare class name).
+		std::string FullClass(const std::string& a_class)
+		{
+			const auto dot = a_class.find('.');
+			if (dot == std::string::npos) {
+				return "M8r.Starfield.Gfx." + a_class;
+			}
+			const auto first = a_class.substr(0, dot);
+			if (first == "Tags" || first == "Cats" || first == "Icon" || first == "Rarity") {
+				return "M8r.Starfield.Gfx." + a_class;
+			}
+			return a_class;
+		}
+
+		// Case-insensitive glob: * any run of characters, ? any one. a_glob is lower case.
+		bool GlobMatch(std::string_view a_glob, std::string_view a_text)
+		{
+			std::size_t g = 0, t = 0, star = std::string_view::npos, mark = 0;
+			while (t < a_text.size()) {
+				const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(a_text[t])));
+				if (g < a_glob.size() && (a_glob[g] == '?' || a_glob[g] == c)) {
+					++g;
+					++t;
+				} else if (g < a_glob.size() && a_glob[g] == '*') {
+					star = g++;
+					mark = t;
+				} else if (star != std::string_view::npos) {
+					g = star + 1;
+					t = ++mark;
+				} else {
+					return false;
+				}
+			}
+			while (g < a_glob.size() && a_glob[g] == '*') {
+				++g;
+			}
+			return g == a_glob.size();
+		}
+
 		void AddTag(const std::string& a_name, const std::string& a_value, const std::string& a_source)
 		{
 			const auto parts = Split(a_value, ',');
 			Tag tag;
 			tag.name = a_name;
 			tag.source = a_source;
-			tag.iconClass = parts[0];
-			if (tag.iconClass.empty()) {
+			for (const auto& cls : Split(parts[0], '|')) {
+				if (!cls.empty()) {
+					tag.iconClasses.push_back(FullClass(cls));
+				}
+			}
+			if (tag.iconClasses.empty()) {
 				REX::WARN("{}: tag \"{}\" has no icon class", a_source, a_name);
 				return;
-			}
-			if (!tag.iconClass.starts_with("M8r.")) {
-				tag.iconClass = "M8r.Starfield.Gfx." + tag.iconClass;
 			}
 			if (parts.size() > 1 && !parts[1].empty()) {
 				auto color = parts[1];
@@ -196,14 +246,30 @@ namespace SUII::Rules
 	{
 		g_tags.clear();
 		g_items.clear();
+		g_patterns.clear();
+		g_matched.clear();
+		g_iconLibraries.clear();
 		g_plugins.clear();
 		g_full.clear();
 		g_medium.clear();
 		g_small.clear();
 		ReadLoadOrder();
 
-		const auto      folder = std::filesystem::path("Data/SFSE/Plugins/StarUIInjector");
 		std::error_code ec;
+		const auto      iconFolder = std::filesystem::path("Data/Interface/StarUIInjector");
+		if (std::filesystem::is_directory(iconFolder, ec)) {
+			for (const auto& entry : std::filesystem::directory_iterator(iconFolder, ec)) {
+				if (entry.is_regular_file() && Lower(entry.path().extension().string()) == ".swf") {
+					g_iconLibraries.push_back(entry.path().filename().string());
+				}
+			}
+			std::ranges::sort(g_iconLibraries, [](const auto& a, const auto& b) { return Lower(a) < Lower(b); });
+		}
+		for (const auto& library : g_iconLibraries) {
+			REX::INFO("Icon library: {}/{}", iconFolder.string(), library);
+		}
+
+		const auto folder = std::filesystem::path("Data/SFSE/Plugins/StarUIInjector");
 		if (!std::filesystem::is_directory(folder, ec)) {
 			REX::INFO("No {} folder: no rules", folder.string());
 			return;
@@ -261,18 +327,59 @@ namespace SUII::Rules
 		for (const auto& line : lines) {
 			if (line.section == "items") {
 				AddItem(line.key, line.value, line.source, missingPlugins);
+			} else if (line.section == "editorids") {
+				if (line.key.empty() || line.value.empty()) {
+					REX::WARN("{}: \"{} = {}\" is not EditorID pattern = tag", line.source, line.key, line.value);
+					continue;
+				}
+				g_patterns.push_back({ Lower(line.key), line.value, line.source });
+				REX::INFO("{}: EditorIDs matching \"{}\" -> \"{}\"", line.source, line.key, line.value);
 			} else if (line.section != "tags") {
-				REX::WARN("{}: \"{}\" is outside [Tags] and [Items]", line.source, line.key);
+				REX::WARN("{}: \"{}\" is outside [Tags], [Items] and [EditorIDs]", line.source, line.key);
 			}
 		}
-		REX::INFO("Rules: {} files, {} tags, {} items", files.size(), g_tags.size(), g_items.size());
+		REX::INFO("Rules: {} files, {} tags, {} items, {} EditorID patterns", files.size(), g_tags.size(), g_items.size(), g_patterns.size());
 	}
 
 	const std::string* TagFor(std::uint32_t a_formID)
 	{
-		const auto it = g_items.find(a_formID);
-		return it != g_items.end() ? &it->second : nullptr;
+		if (const auto it = g_items.find(a_formID); it != g_items.end()) {
+			return &it->second;
+		}
+		if (g_patterns.empty()) {
+			return nullptr;
+		}
+		if (const auto it = g_matched.find(a_formID); it != g_matched.end()) {
+			return it->second;
+		}
+		const std::string* tag = nullptr;
+		const auto         editorID = EditorID(a_formID);
+		if (!editorID.empty()) {
+			for (const auto& pattern : g_patterns) {
+				if (GlobMatch(pattern.glob, editorID)) {
+					tag = &pattern.tag;
+					if (Settings::Get().debugLog) {
+						REX::INFO("{:08X} ({}, {}) matches \"{}\" ({}) -> \"{}\"", a_formID, Describe(a_formID), editorID, pattern.glob,
+							pattern.source, pattern.tag);
+					}
+					break;
+				}
+			}
+		}
+		g_matched.emplace(a_formID, tag);
+		return tag;
 	}
+
+	std::string EditorID(std::uint32_t a_formID)
+	{
+		const auto* form = RE::TESForm::LookupByID(a_formID);
+		const char* editorID = form ? form->GetFormEditorID() : nullptr;
+		return editorID ? editorID : "";
+	}
+
+	const std::vector<std::string>& IconLibraries() { return g_iconLibraries; }
+
+	std::size_t PatternCount() { return g_patterns.size(); }
 
 	const std::vector<Tag>& Tags() { return g_tags; }
 

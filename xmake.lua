@@ -2,7 +2,7 @@
 set_xmakever("3.0.0")
 
 set_project("StarUIInjectorSF")
-set_version("0.1.5")
+set_version("0.2.0")
 set_license("GPL-3.0")
 
 set_arch("x64")

@@ -12,6 +12,7 @@ namespace SUII::Injector
 		using Clock = std::chrono::steady_clock;
 
 		constexpr auto kFormTags = "M8r.Starfield.Model.FormTags";
+		constexpr auto kIconBase = "M8r.Starfield.Gfx.IconBaseAdapt";  // only StarUI's icon library defines it
 
 		// How a menu's list is found again each time: a member path for GetVariable, or, when instance
 		// names don't resolve that way, the child indices from root.
@@ -31,6 +32,26 @@ namespace SUII::Injector
 			kConstructor   // a new FormTags(), then its constructor (the class)
 		};
 
+		enum class IconState
+		{
+			kFindLibrary,  // looking for StarUI's icon library in the menu
+			kLoading,      // the plugin's icon libraries are loading into its domain
+			kReady
+		};
+
+		// One of the plugin's icon libraries, loading through a Loader added (hidden) to StarUI's
+		// icon library under the name kLoaderPrefix + index.
+		struct IconLoad
+		{
+			std::string              file;
+			std::vector<std::string> urls;  // tried in turn
+			std::size_t              url{ 0 };
+			Clock::time_point        started{};
+			bool                     done{ false };
+		};
+
+		constexpr auto kLoaderPrefix = "StarUIInjector_";
+
 		struct MenuState
 		{
 			const char*          name;
@@ -45,6 +66,12 @@ namespace SUII::Injector
 			std::uint32_t        searches{ 0 };
 			Clock::time_point    lastSearch{};
 			bool                 iconsChecked{ false };
+			IconState            icons{ IconState::kFindLibrary };
+			ListRef              library;  // StarUI's icon library (its root clip)
+			std::uint32_t        librarySearches{ 0 };
+			Clock::time_point    lastLibrarySearch{};
+			std::vector<IconLoad> loads;
+			bool                 tagsAdded{ false };
 			std::unordered_set<std::string> probed;  // lists already probed (with item entries), once per game session
 			std::unordered_set<std::string> missingTags;
 		};
@@ -168,15 +195,55 @@ namespace SUII::Injector
 			return true;
 		}
 
-		void AddTags(Root* a_root, MenuState& a_menu, Value& a_table)
+		// ApplicationDomain.hasDefinition, else getDefinition (which throws for a missing class).
+		bool HasDefinition(Value* a_domain, const std::string& a_class)
+		{
+			if (!a_domain) {
+				return false;
+			}
+			Value       result;
+			const Value name(a_class.c_str());
+			if (a_domain->Invoke("hasDefinition", &result, &name, 1)) {
+				return result.IsBoolean() && result.GetBoolean();
+			}
+			return a_domain->Invoke("getDefinition", &result, &name, 1) && result.IsObject();
+		}
+
+		// The first of the tag's classes that StarUI's icon library domain has. Without the domain,
+		// the first of StarUI's own classes.
+		std::string PickClass(MenuState& a_menu, const Rules::Tag& a_tag, Value* a_domain)
+		{
+			const auto& classes = a_tag.iconClasses;
+			if (a_domain) {
+				for (const auto& cls : classes) {
+					if (HasDefinition(a_domain, cls)) {
+						if (&cls != &classes.front()) {
+							REX::INFO("{}: tag \"{}\": no class {} in the menu; using {}", a_menu.name, a_tag.name, classes.front(), cls);
+						}
+						return cls;
+					}
+				}
+				REX::WARN("{}: tag \"{}\": none of its classes is in the menu ({})", a_menu.name, a_tag.name, classes.front());
+				return classes.back();
+			}
+			for (const auto& cls : classes) {
+				if (cls.starts_with("M8r.")) {
+					return cls;
+				}
+			}
+			return classes.front();
+		}
+
+		void AddTags(Root* a_root, MenuState& a_menu, Value& a_table, Value* a_domain)
 		{
 			for (const auto& tag : Rules::Tags()) {
-				Value existing;
+				const auto iconClass = PickClass(a_menu, tag, a_domain);
+				Value      existing;
 				if (a_table.GetMember(tag.name, &existing) && existing.IsObject()) {
 					Value cls;
 					existing.GetMember("cls", &cls);
 					REX::INFO("{}: StarUI already has tag \"{}\" ({}); the rule files' version ({}) replaces it", a_menu.name, tag.name, Str(cls),
-						tag.iconClass);
+						iconClass);
 				}
 				Value def;
 				a_root->CreateObject(&def);
@@ -184,7 +251,7 @@ namespace SUII::Injector
 					REX::WARN("{}: could not create an object for tag \"{}\"", a_menu.name, tag.name);
 					continue;
 				}
-				def.SetMember("cls", Value(tag.iconClass.c_str()));
+				def.SetMember("cls", Value(iconClass.c_str()));
 				def.SetMember("color", Value(static_cast<std::int32_t>(tag.color)));
 				def.SetMember("sort", Value(static_cast<std::int32_t>(tag.sort)));
 				if (!a_table.SetMember(tag.name, def)) {
@@ -212,6 +279,229 @@ namespace SUII::Injector
 				} else {
 					REX::INFO("{}: tag \"{}\" has an icon ({})", a_menu.name, name, ClassOf(icon));
 				}
+			}
+		}
+
+		// ------------------------------------------------------------------ icon libraries
+		// StarUI loads "StarUI Inventory Icons.swf" into a domain of its own and adds the loaded root clip
+		// to the menu. FormTags.getIconByTag looks icon classes up in that domain, so the plugin finds
+		// that clip (the topmost display object from another SWF whose domain has StarUI's icon base
+		// class) and loads its own icon libraries into the same domain.
+		std::string LoaderUrl(Value& a_object)
+		{
+			Value info, url;
+			if (!a_object.GetMember("loaderInfo", &info) || !info.IsObject() || !info.GetMember("url", &url)) {
+				return {};
+			}
+			return Str(url);
+		}
+
+		bool DomainOf(Value& a_object, Value* a_domain)
+		{
+			Value info;
+			return a_object.GetMember("loaderInfo", &info) && info.IsObject() && info.GetMember("applicationDomain", a_domain) &&
+			       a_domain->IsObject();
+		}
+
+		struct LibrarySearch
+		{
+			std::string               rootUrl;
+			std::optional<ListRef>    found;
+			std::string               url;
+			std::int32_t              budget{ 3000 };
+		};
+
+		void WalkForLibrary(Value& a_object, const std::string& a_path, std::vector<std::int32_t>& a_indices, std::uint32_t a_depth,
+			LibrarySearch& a_search)
+		{
+			if (a_search.found || --a_search.budget < 0 || a_depth >= 10) {
+				return;
+			}
+			Value count;
+			if (!a_object.GetMember("numChildren", &count)) {
+				return;
+			}
+			const auto n = UInt(count).value_or(0);
+			for (std::uint32_t i = 0; i < n && i < 512 && !a_search.found; ++i) {
+				Value       child;
+				const Value index(static_cast<std::int32_t>(i));
+				if (!a_object.Invoke("getChildAt", &child, &index, 1) || !child.IsDisplayObject()) {
+					continue;
+				}
+				Value name;
+				child.GetMember("name", &name);
+				a_indices.push_back(static_cast<std::int32_t>(i));
+				const auto path = a_path + "." + Str(name);
+				const auto url = LoaderUrl(child);
+				Value      domain;
+				// Objects of the menu's own SWF are skipped by their URL when the URLs tell them apart.
+				const bool other = a_search.rootUrl.empty() || url != a_search.rootUrl;
+				if (other && DomainOf(child, &domain) && HasDefinition(&domain, kIconBase)) {
+					a_search.found = ListRef{ path, a_indices, false };
+					a_search.url = url;
+				} else {
+					WalkForLibrary(child, path, a_indices, a_depth + 1, a_search);
+				}
+				a_indices.pop_back();
+			}
+		}
+
+		bool Resolve(Root* a_root, const ListRef& a_ref, Value* a_list);
+
+		void FindLibrary(Root* a_root, MenuState& a_menu)
+		{
+			Value stage;
+			if (!a_root->GetVariable(&stage, "root") || !stage.IsObject()) {
+				return;
+			}
+			LibrarySearch             search;
+			std::vector<std::int32_t> indices;
+			search.rootUrl = LoaderUrl(stage);
+			WalkForLibrary(stage, "root", indices, 0, search);
+			if (!search.found) {
+				if (a_menu.librarySearches >= 5) {
+					REX::WARN("{}: StarUI's icon library not found in the menu ({} display objects looked at); the plugin's icons can't be "
+							  "loaded, so tags use their StarUI fallback classes",
+						a_menu.name, 3000 - std::max(search.budget, 0));
+					a_menu.icons = IconState::kReady;
+				}
+				return;
+			}
+			auto& ref = *search.found;
+			Value byPath;
+			ref.byPath = a_root->GetVariable(&byPath, ref.path.c_str()) && byPath.IsDisplayObject();
+			a_menu.library = ref;
+			REX::INFO("{}: StarUI's icon library is {} ({}, found by {})", a_menu.name, ref.path, search.url, ref.byPath ? "path" : "child indices");
+
+			// URLs next to StarUI's own library first, then relative to the menu.
+			std::string base;
+			if (const auto slash = search.url.find_last_of("/\\"); slash != std::string::npos) {
+				base = search.url.substr(0, slash + 1);
+			}
+			for (const auto& file : Rules::IconLibraries()) {
+				IconLoad load;
+				load.file = file;
+				if (!base.empty()) {
+					load.urls.push_back(base + "StarUIInjector/" + file);
+				}
+				if (load.urls.empty() || load.urls.front() != "StarUIInjector/" + file) {
+					load.urls.push_back("StarUIInjector/" + file);
+				}
+				a_menu.loads.push_back(std::move(load));
+			}
+			a_menu.icons = IconState::kLoading;
+		}
+
+		bool StartLoad(Root* a_root, MenuState& a_menu, Value& a_library, std::size_t a_index, Clock::time_point a_now)
+		{
+			auto&       load = a_menu.loads[a_index];
+			const auto  loaderName = kLoaderPrefix + std::to_string(a_index);
+			Value       loader;
+			const Value nameValue(loaderName.c_str());
+			if (!a_library.Invoke("getChildByName", &loader, &nameValue, 1) || !loader.IsDisplayObject()) {
+				a_root->CreateObject(&loader, "flash.display.Loader");
+				if (!loader.IsDisplayObject()) {
+					REX::WARN("{}: could not create a Loader for {}", a_menu.name, load.file);
+					return false;
+				}
+				loader.SetMember("name", nameValue);
+				loader.SetMember("visible", Value(false));
+				if (!a_library.Invoke("addChild", nullptr, &loader, 1)) {
+					REX::WARN("{}: could not add the Loader for {} to StarUI's icon library", a_menu.name, load.file);
+					return false;
+				}
+			}
+			Value domain;
+			if (!DomainOf(a_library, &domain)) {
+				REX::WARN("{}: StarUI's icon library has no application domain", a_menu.name);
+				return false;
+			}
+			const auto& url = load.urls[load.url];
+			Value       request, context;
+			const Value urlValue(url.c_str());
+			a_root->CreateObject(&request, "flash.net.URLRequest", &urlValue, 1);
+			const Value contextArgs[]{ Value(false), domain };
+			a_root->CreateObject(&context, "flash.system.LoaderContext", contextArgs, 2);
+			if (!request.IsObject() || !context.IsObject()) {
+				REX::WARN("{}: could not create a URLRequest or LoaderContext for {}", a_menu.name, url);
+				return false;
+			}
+			const Value loadArgs[]{ request, context };
+			if (!loader.Invoke("load", nullptr, loadArgs, 2)) {
+				REX::WARN("{}: Loader.load(\"{}\") failed", a_menu.name, url);
+				return false;
+			}
+			load.started = a_now;
+			if (Settings::Get().debugLog) {
+				REX::INFO("{}: loading {}", a_menu.name, url);
+			}
+			return true;
+		}
+
+		void UpdateIconLibraries(Root* a_root, MenuState& a_menu, Clock::time_point a_now)
+		{
+			if (a_menu.icons == IconState::kFindLibrary) {
+				if (Rules::IconLibraries().empty()) {
+					a_menu.icons = IconState::kReady;
+					return;
+				}
+				if (a_menu.librarySearches >= 5 || a_now - a_menu.lastLibrarySearch < 500ms) {
+					return;
+				}
+				++a_menu.librarySearches;
+				a_menu.lastLibrarySearch = a_now;
+				FindLibrary(a_root, a_menu);
+				if (a_menu.icons != IconState::kLoading) {
+					return;
+				}
+			}
+
+			Value library;
+			if (!Resolve(a_root, a_menu.library, &library)) {
+				REX::WARN("{}: StarUI's icon library is gone from {}", a_menu.name, a_menu.library.path);
+				a_menu.icons = IconState::kReady;
+				return;
+			}
+			bool pending = false;
+			for (std::size_t i = 0; i < a_menu.loads.size(); ++i) {
+				auto& load = a_menu.loads[i];
+				if (load.done) {
+					continue;
+				}
+				if (load.started == Clock::time_point{}) {
+					if (!StartLoad(a_root, a_menu, library, i, a_now)) {
+						load.done = true;
+						continue;
+					}
+					pending = true;
+					continue;
+				}
+				Value       loader, content;
+				const auto  loaderName = kLoaderPrefix + std::to_string(i);
+				const Value nameValue(loaderName.c_str());
+				if (library.Invoke("getChildByName", &loader, &nameValue, 1) && loader.IsDisplayObject() && loader.GetMember("content", &content) &&
+					content.IsObject()) {
+					REX::INFO("{}: loaded icon library {} ({})", a_menu.name, load.file, load.urls[load.url]);
+					load.done = true;
+					continue;
+				}
+				if (a_now - load.started < 2s) {
+					pending = true;
+					continue;
+				}
+				if (load.url + 1 < load.urls.size()) {
+					REX::INFO("{}: {} didn't load from {}; trying {}", a_menu.name, load.file, load.urls[load.url], load.urls[load.url + 1]);
+					++load.url;
+					load.started = {};
+					pending = true;
+					continue;
+				}
+				REX::WARN("{}: could not load icon library {} (tried {}); tags use their fallback classes", a_menu.name, load.file,
+					load.urls.size());
+				load.done = true;
+			}
+			if (!pending) {
+				a_menu.icons = IconState::kReady;
 			}
 		}
 
@@ -330,8 +620,10 @@ namespace SUII::Injector
 				const auto        id = UInt(fid);
 				const std::string rule = id && Rules::TagFor(*id) ? " rule \"" + *Rules::TagFor(*id) + "\"" : "";
 				const std::string other = starName.IsUndefined() ? "" : " shown as \"" + Str(starName) + "\"";
-				REX::INFO("  [{}] {} {} \"{}\"{} filter {} StarUI tag {}{}", i, id ? std::format("{:08X}", *id) : "no-uFormID(" + Str(fid) + ")",
-					id ? Rules::Describe(*id) : "?", Str(name), other, Str(filter), hasParsed ? "\"" + Str(tag) + "\"" : "<not parsed yet>", rule);
+				const std::string editorID = id ? Rules::EditorID(*id) : "";
+				REX::INFO("  [{}] {} {} {} \"{}\"{} filter {} StarUI tag {}{}", i, id ? std::format("{:08X}", *id) : "no-uFormID(" + Str(fid) + ")",
+					id ? Rules::Describe(*id) : "?", editorID.empty() ? "-" : editorID, Str(name), other, Str(filter),
+					hasParsed ? "\"" + Str(tag) + "\"" : "<not parsed yet>", rule);
 				++i;
 			}
 		}
@@ -542,7 +834,23 @@ namespace SUII::Injector
 				a_menu.starUI = true;
 				REX::INFO("{}: StarUI's tag table found ({})", a_menu.name,
 					a_menu.access == TableAccess::kGetVariable ? "by its class path" : "through an instance's constructor");
-				AddTags(root, a_menu, table);
+			}
+
+			// The plugin's icon libraries first, so each tag can use the first of its classes that exists.
+			if (a_menu.icons != IconState::kReady) {
+				UpdateIconLibraries(root, a_menu, now);
+				if (a_menu.icons != IconState::kReady) {
+					return;
+				}
+			}
+			if (!a_menu.tagsAdded) {
+				Value formTags, table, library, domain;
+				if (!TagTable(root, a_menu, &formTags, &table)) {
+					return;
+				}
+				a_menu.tagsAdded = true;
+				const bool haveDomain = !a_menu.library.path.empty() && Resolve(root, a_menu.library, &library) && DomainOf(library, &domain);
+				AddTags(root, a_menu, table, haveDomain ? &domain : nullptr);
 			}
 
 			if (a_menu.lists.empty()) {

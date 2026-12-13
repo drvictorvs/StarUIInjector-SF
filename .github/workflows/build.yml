@@ -77,14 +77,16 @@ jobs:
         working-directory: StarUIInjector-SF
         run: xmake build -y -v
 
-      # The build copies the DLL and its PDB next to the INI, so dist/Data is the whole mod.
+      # The build copies the DLL and its PDB next to the INI, so dist/Data is the whole mod (with the icon
+      # library, built by tools/icons and kept in the repository).
       - name: Package
         id: package
         shell: bash
         working-directory: StarUIInjector-SF/dist
         run: |
           for file in Data/SFSE/Plugins/StarUIInjectorSF.dll Data/SFSE/Plugins/StarUIInjectorSF.pdb Data/SFSE/Plugins/StarUIInjectorSF.ini \
-                      Data/SFSE/Plugins/StarUIInjector/RealFuel.ini; do
+                      Data/SFSE/Plugins/StarUIInjector/RealFuel.ini Data/SFSE/Plugins/StarUIInjector/Apparel.ini \
+                      "Data/Interface/StarUIInjector/StarUIInjectorSF Icons.swf"; do
             if [ ! -f "$file" ]; then
               echo "::error::$file is missing from the package"
               exit 1
