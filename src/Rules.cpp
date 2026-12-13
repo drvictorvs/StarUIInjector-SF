@@ -31,6 +31,7 @@ namespace SUII::Rules
 		std::vector<Pattern>                             g_patterns;
 		std::unordered_map<std::uint32_t, const std::string*> g_matched;  // FormID -> pattern tag (nullptr: none)
 		std::vector<std::string>                         g_iconLibraries;
+		std::mutex                                       g_matchLock;  // TagFor runs from the menu tick and from StarUI's list hook
 		std::unordered_map<std::uint32_t, std::string>   g_items;    // runtime FormID -> tag
 		std::unordered_map<std::string, Plugin>          g_plugins;  // lower-case file name -> place in the load order
 		std::unordered_map<std::uint32_t, std::string>   g_full, g_medium, g_small;
@@ -349,6 +350,7 @@ namespace SUII::Rules
 		if (g_patterns.empty()) {
 			return nullptr;
 		}
+		const std::scoped_lock lock(g_matchLock);
 		if (const auto it = g_matched.find(a_formID); it != g_matched.end()) {
 			return it->second;
 		}

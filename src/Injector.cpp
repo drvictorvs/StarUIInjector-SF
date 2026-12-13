@@ -23,6 +23,7 @@ namespace SUII::Injector
 			bool                      byPath{ false };
 			std::uint32_t             lastCount{ std::numeric_limits<std::uint32_t>::max() };
 			Clock::time_point         lastPass{};
+			bool                      hookTried{ false };
 		};
 
 		enum class TableAccess
@@ -77,6 +78,16 @@ namespace SUII::Injector
 		};
 
 		std::array<MenuState, 3> g_menus{ { { "InventoryMenu" }, { "ContainerMenu" }, { "BarterMenu" } } };
+
+		MenuState* MenuFor(const void* a_movie)
+		{
+			for (auto& menu : g_menus) {
+				if (a_movie && menu.movie == a_movie) {
+					return &menu;
+				}
+			}
+			return nullptr;
+		}
 
 		// ------------------------------------------------------------------ values
 		std::string Narrow(const wchar_t* a_text)
@@ -628,6 +639,187 @@ namespace SUII::Injector
 			}
 		}
 
+		struct TagCounts
+		{
+			std::uint32_t changed{ 0 };
+			std::uint32_t matched{ 0 };
+			std::uint32_t unparsed{ 0 };
+		};
+
+		// Gives one entry its rule tag, if it has one and StarUI has parsed it.
+		void TagEntry(MenuState& a_menu, Value& a_entry, Value& a_table, TagCounts& a_counts)
+		{
+			if (!a_entry.IsObject()) {
+				return;
+			}
+			Value fid, parsed;
+			a_entry.GetMember("uFormID", &fid);
+			const auto id = UInt(fid);
+			if (!id) {
+				return;
+			}
+			const auto* want = Rules::TagFor(*id);
+			if (!want) {
+				return;
+			}
+			++a_counts.matched;
+			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
+				++a_counts.unparsed;  // StarUI hasn't tagged it yet; a later pass will
+				if (Settings::Get().debugLog) {
+					REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
+				}
+				return;
+			}
+			Value tag;
+			parsed.GetMember("tag", &tag);
+			if (Str(tag) == *want) {
+				return;
+			}
+			Value def;
+			if (!a_table.GetMember(*want, &def) || !def.IsObject()) {
+				if (a_menu.missingTags.insert(*want).second) {
+					REX::WARN("{}: no tag \"{}\" in StarUI's table or the rule files ({})", a_menu.name, *want, Rules::Describe(*id));
+				}
+				return;
+			}
+			const bool setTag = parsed.SetMember("tag", Value(want->c_str()));
+			const bool setDef = parsed.SetMember("tagDef", def);
+			++a_counts.changed;
+			if (Settings::Get().debugLog) {
+				Value after, name;
+				parsed.GetMember("tag", &after);
+				a_entry.GetMember("sName", &name);
+				REX::INFO("{}: {:08X} ({}) \"{}\" tag \"{}\" -> \"{}\" (write tag {}, tagDef {}; reads back \"{}\")", a_menu.name, *id,
+					Rules::Describe(*id), Str(name), Str(tag), *want, setTag ? "ok" : "FAILED", setDef ? "ok" : "FAILED", Str(after));
+			}
+		}
+
+		// ------------------------------------------------------------------ hook in StarUI's list update
+		// A list's Update (protected) starts with mod.eventUpdate(), which calls mod.onListUpdate(list):
+		// for the item list, StarUI's onItemListUpdate, which builds the subcategory sidebar from the
+		// entries' tags and sorts; then the list draws its rows. StarUI tags new entries just before
+		// (InitializeEntries -> onListInitializeEntries), so a native function in mod.onListUpdate that
+		// tags the entries and then calls StarUI's function puts the rule tags in place before anything
+		// is drawn. StarUI's function is kept on the native function's object (kOriginal).
+		constexpr auto kOriginal = "__starUIInjectorOriginal";
+
+		// The arrays the menus hand their item list (InitializeEntries(data.aItems)); the menus keep the
+		// data objects in these public members, so every entry can be tagged, not just the ones shown.
+		constexpr std::array kDataObjects{ "PlayerInventoryData", "ContainerInventoryData", "ShipInventoryData", "VendorInventoryData" };
+
+		std::uint32_t TagList(MenuState& a_menu, Root* a_root, Value& a_list)
+		{
+			Value formTags, table;
+			if (!TagTable(a_root, a_menu, &formTags, &table, nullptr)) {
+				return 0;
+			}
+			TagCounts counts;
+			std::size_t seen = 0;
+			// The menu's data arrays (every item the list may show)...
+			Value parent;
+			if (a_list.GetMember("parent", &parent) && parent.IsObject()) {
+				for (const auto* name : kDataObjects) {
+					Value data, items;
+					if (!parent.GetMember(name, &data) || !data.IsObject() || !data.GetMember("aItems", &items) || !items.IsArray()) {
+						continue;
+					}
+					Collect collect;
+					items.VisitElements(&collect);
+					seen += collect.items.size();
+					for (auto& entry : collect.items) {
+						TagEntry(a_menu, entry, table, counts);
+					}
+				}
+			}
+			// ...and the entries the list shows, in case it was handed another array.
+			Value countValue;
+			if (a_list.GetMember("entryCount", &countValue)) {
+				const auto n = UInt(countValue).value_or(0);
+				seen += n;
+				for (std::uint32_t i = 0; i < n; ++i) {
+					const Value index(static_cast<std::int32_t>(i));
+					Value       entry;
+					if (a_list.Invoke("GetDataForEntry", &entry, &index, 1)) {
+						TagEntry(a_menu, entry, table, counts);
+					}
+				}
+			}
+			if (counts.changed) {
+				REX::INFO("{}: tagged {} entries before StarUI's list update ({} looked at, {} with rules)", a_menu.name, counts.changed, seen,
+					counts.matched);
+			}
+			return counts.changed;
+		}
+
+		void ListUpdate(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
+		{
+			Value list = a_params.argCount > 0 && a_params.args ? a_params.args[0] : Value();
+			if (!list.IsObject()) {
+				return;
+			}
+			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			if (auto* menu = MenuFor(a_params.movie); menu && root && menu->tagsAdded) {
+				TagList(*menu, root, list);
+			}
+			Value mod, self, original;
+			if (list.GetMember("mod", &mod) && mod.IsObject() && mod.GetMember("onListUpdate", &self) && self.IsObject() &&
+				self.GetMember(kOriginal, &original) && original.IsObject()) {
+				std::vector<Value> args;
+				args.reserve(a_params.argCount + 1);
+				args.emplace_back(nullptr);
+				for (std::uint32_t i = 0; i < a_params.argCount; ++i) {
+					args.push_back(a_params.args[i]);
+				}
+				original.Invoke("call", a_params.ret, args.data(), args.size());
+			}
+		}
+
+		class ListUpdateFunction : public RE::Scaleform::GFx::FunctionHandler
+		{
+		public:
+			void Call(const Params& a_params) override { ListUpdate(a_params); }
+		};
+
+		ListUpdateFunction* UpdateFunction()
+		{
+			// Never released: menus keep references to it.
+			static auto* function = new ListUpdateFunction();
+			return function;
+		}
+
+		// Puts the native function in the list's mod.onListUpdate, with StarUI's function kept on it.
+		void HookList(Root* a_root, MenuState& a_menu, ListRef& a_ref, Value& a_list)
+		{
+			a_ref.hookTried = true;
+			Value mod, original;
+			if (!a_list.GetMember("mod", &mod) || !mod.IsObject() || !mod.GetMember("onListUpdate", &original) || !original.IsObject()) {
+				return;  // no StarUI handler on this list (only the item list has one)
+			}
+			Value already;
+			if (original.GetMember(kOriginal, &already) && already.IsObject()) {
+				return;  // hooked before
+			}
+			Value function;
+			a_root->CreateFunction(&function, UpdateFunction(), nullptr);
+			Value kept;
+			if (!function.IsObject() || !function.SetMember(kOriginal, original) || !function.GetMember(kOriginal, &kept) || !kept.IsObject()) {
+				REX::WARN("{}: {}: couldn't keep StarUI's list update on a native function; tags are set after StarUI draws instead",
+					a_menu.name, a_ref.path);
+				return;
+			}
+			Value now;
+			if (!mod.SetMember("onListUpdate", function) || !mod.GetMember("onListUpdate", &now) || !now.GetMember(kOriginal, &kept) ||
+				!kept.IsObject()) {
+				REX::WARN("{}: {}: couldn't hook StarUI's list update; tags are set after StarUI draws instead", a_menu.name, a_ref.path);
+				return;
+			}
+			REX::INFO("{}: {}: hooked StarUI's list update; tags are set before the list draws", a_menu.name, a_ref.path);
+			// Tag what the list holds now and let it update itself once.
+			if (TagList(a_menu, a_root, a_list) > 0) {
+				a_list.Invoke("UpdateContainerRect");
+			}
+		}
+
 		// Redraws the rows on screen the way the list does (its UpdateEntryClip, which is protected): the
 		// row's SetEntryText, StarUI's hook, and for StarUI's column rows (CList.UpdateEntryClip) the row's
 		// colsExtension.updateColumns(data), whose callback (InvItemColed.updateCols) draws the tag icon.
@@ -723,52 +915,11 @@ namespace SUII::Injector
 				}
 			}
 
-			std::uint32_t changed = 0, unparsed = 0, matched = 0;
+			TagCounts counts;
 			for (auto& entry : entries) {
-				if (!entry.IsObject()) {
-					continue;
-				}
-				Value fid, parsed;
-				entry.GetMember("uFormID", &fid);
-				const auto id = UInt(fid);
-				if (!id) {
-					continue;
-				}
-				const auto* want = Rules::TagFor(*id);
-				if (!want) {
-					continue;
-				}
-				++matched;
-				if (!entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
-					++unparsed;  // StarUI hasn't tagged it yet; a later pass will
-					if (Settings::Get().debugLog) {
-						REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
-					}
-					continue;
-				}
-				Value tag;
-				parsed.GetMember("tag", &tag);
-				if (Str(tag) == *want) {
-					continue;
-				}
-				Value def;
-				if (!table->GetMember(*want, &def) || !def.IsObject()) {
-					if (a_menu.missingTags.insert(*want).second) {
-						REX::WARN("{}: no tag \"{}\" in StarUI's table or the rule files ({})", a_menu.name, *want, Rules::Describe(*id));
-					}
-					continue;
-				}
-				const bool setTag = parsed.SetMember("tag", Value(want->c_str()));
-				const bool setDef = parsed.SetMember("tagDef", def);
-				++changed;
-				if (Settings::Get().debugLog) {
-					Value after, name;
-					parsed.GetMember("tag", &after);
-					entry.GetMember("sName", &name);
-					REX::INFO("{}: {:08X} ({}) \"{}\" tag \"{}\" -> \"{}\" (write tag {}, tagDef {}; reads back \"{}\")", a_menu.name, *id,
-						Rules::Describe(*id), Str(name), Str(tag), *want, setTag ? "ok" : "FAILED", setDef ? "ok" : "FAILED", Str(after));
-				}
+				TagEntry(a_menu, entry, *table, counts);
 			}
+			const auto changed = counts.changed, unparsed = counts.unparsed, matched = counts.matched;
 			if (unparsed) {
 				a_ref.lastCount = std::numeric_limits<std::uint32_t>::max();  // look again next frame
 			}
@@ -888,6 +1039,9 @@ namespace SUII::Injector
 					continue;
 				}
 				anyList = true;
+				if (!ref.hookTried) {
+					HookList(root, a_menu, ref, list);
+				}
 				Retag(a_menu, list, getTable, ref, now);
 			}
 			if (!anyList) {
