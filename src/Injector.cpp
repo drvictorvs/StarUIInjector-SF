@@ -61,6 +61,7 @@ namespace SUII::Injector
 			const void*          movieRoot{ nullptr };  // the movie's ASMovieRootBase, identity only
 			bool                 subscribed{ false };
 			bool                 dataLogged{ false };
+			bool                 parserLogged{ false };
 			Clock::time_point    openedAt{};
 			bool                 checked{ false };
 			bool                 starUI{ false };
@@ -698,6 +699,57 @@ namespace SUII::Injector
 			}
 		}
 
+		// ------------------------------------------------------------------ StarUI's parser asks the plugin
+		// For a StarUI whose parser has been patched to ask first: ItemParserFormId.parseItemEntries
+		// calls tagsToClass[kParserKey](entry.uFormID) right after creating an entry's ParsedItem, and
+		// with a tag back it skips its own branches. The plugin puts a native function there that
+		// answers with the item's rule tag (nothing for items without one). An unpatched StarUI never
+		// reads the key.
+		constexpr auto kParserKey = "__starUIInjectorTag";
+
+		void ParserAsks(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
+		{
+			if (!a_params.ret || a_params.argCount < 1 || !a_params.args) {
+				return;
+			}
+			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			if (auto* menu = MenuFor(a_params.movie, root); menu && !menu->parserLogged) {
+				menu->parserLogged = true;
+				REX::INFO("{}: StarUI's parser asks the plugin for tags (patched StarUI)", menu->name);
+			}
+			const auto id = UInt(a_params.args[0]);
+			if (!id) {
+				return;
+			}
+			if (const auto* tag = Rules::TagFor(*id)) {
+				*a_params.ret = Value(tag->c_str());  // the rules' strings live as long as the plugin
+			}
+		}
+
+		class ParserFunction : public RE::Scaleform::GFx::FunctionHandler
+		{
+		public:
+			void Call(const Params& a_params) override { ParserAsks(a_params); }
+		};
+
+		ParserFunction* ParserHandler()
+		{
+			// Never released: StarUI's tag table keeps a reference to it.
+			static auto* function = new ParserFunction();
+			return function;
+		}
+
+		void AnswerParser(Root* a_root, MenuState& a_menu, Value& a_table)
+		{
+			Value function;
+			a_root->CreateFunction(&function, ParserHandler(), nullptr);
+			if (!a_table.SetMember(kParserKey, function)) {
+				REX::WARN("{}: could not put the plugin's function in StarUI's tag table", a_menu.name);
+			} else if (Settings::Get().debugLog) {
+				REX::INFO("{}: the plugin answers StarUI's parser (if StarUI is patched to ask)", a_menu.name);
+			}
+		}
+
 		// ------------------------------------------------------------------ the menus' data updates
 		// A menu gets its items through Shared.AS3.Data.BSUIDataManager.Subscribe(name, handler): on each
 		// update the menu's handler hands the list the new entries (InitializeEntries), StarUI tags them
@@ -1029,6 +1081,7 @@ namespace SUII::Injector
 				a_menu.tagsAdded = true;
 				const bool haveDomain = !a_menu.library.path.empty() && Resolve(root, a_menu.library, &library) && DomainOf(library, &domain);
 				AddTags(root, a_menu, table, haveDomain ? &domain : nullptr);
+				AnswerParser(root, a_menu, table);
 			}
 
 			if (a_menu.lists.empty()) {
