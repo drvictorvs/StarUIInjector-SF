@@ -24,6 +24,8 @@ namespace SUII::Injector
 			bool                      byPath{ false };
 			std::uint32_t             lastCount{ std::numeric_limits<std::uint32_t>::max() };
 			Clock::time_point         lastPass{};
+			Clock::time_point         countChanged{};  // when the list last showed another number of entries
+			bool                      retry{ false };  // entries StarUI hadn't parsed yet: look again next frame
 			bool                      items{ false };  // has shown entries with a uFormID
 		};
 
@@ -62,6 +64,7 @@ namespace SUII::Injector
 			bool                 subscribed{ false };
 			bool                 dataLogged{ false };
 			bool                 parserLogged{ false };
+			std::unordered_set<std::uint32_t> unparsedLogged;  // FormIDs already logged as not parsed by StarUI
 			Clock::time_point    openedAt{};
 			bool                 checked{ false };
 			bool                 starUI{ false };
@@ -669,7 +672,7 @@ namespace SUII::Injector
 			++a_counts.matched;
 			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
 				++a_counts.unparsed;  // StarUI hasn't tagged it yet; a later pass will
-				if (Settings::Get().debugLog) {
+				if (Settings::Get().debugLog && a_menu.unparsedLogged.insert(*id).second) {
 					REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
 				}
 				return;
@@ -954,12 +957,15 @@ namespace SUII::Injector
 			const auto count = UInt(countValue).value_or(0);
 			// A pass when the list shows other entries (another category, items added or removed),
 			// and every half second for entries changed in place.
-			if (count == a_ref.lastCount && a_now - a_ref.lastPass < 500ms) {
+			if (count == a_ref.lastCount && !a_ref.retry && a_now - a_ref.lastPass < 500ms) {
 				return 0;
 			}
 			Value* table = a_getTable();
 			if (!table) {
 				return 0;
+			}
+			if (count != a_ref.lastCount) {
+				a_ref.countChanged = a_now;
 			}
 			a_ref.lastCount = count;
 			a_ref.lastPass = a_now;
@@ -998,9 +1004,10 @@ namespace SUII::Injector
 				TagEntry(a_menu, entry, *table, counts);
 			}
 			const auto changed = counts.changed, unparsed = counts.unparsed, matched = counts.matched;
-			if (unparsed) {
-				a_ref.lastCount = std::numeric_limits<std::uint32_t>::max();  // look again next frame
-			}
+			// StarUI tags new entries right away: with some not tagged yet, look again next frame for a
+			// little while, then at the usual pace (a StarUI that tags nothing would otherwise cost a pass
+			// every frame).
+			a_ref.retry = unparsed > 0 && a_now - a_ref.countChanged < 3s;
 			if (changed) {
 				// The list's own full update (Update is protected; the public UpdateContainerRect
 				// recomputes the list's rectangle from its border, which doesn't change, then calls it):
