@@ -723,10 +723,17 @@ namespace SUII::Injector
 					if (!parent.GetMember(name, &data) || !data.IsObject() || !data.GetMember("aItems", &items) || !items.IsArray()) {
 						continue;
 					}
-					Collect collect;
-					items.VisitElements(&collect);
-					seen += collect.items.size();
-					for (auto& entry : collect.items) {
+					// Elements through GetMember("0"), ("1"), ...: the calls already in use, rather than
+					// VisitElements, whose address this plugin hasn't needed before.
+					Value lengthValue;
+					items.GetMember("length", &lengthValue);
+					const auto length = std::min<std::uint32_t>(UInt(lengthValue).value_or(0), 20000);
+					for (std::uint32_t i = 0; i < length; ++i) {
+						Value entry;
+						if (!items.GetMember(std::to_string(i), &entry)) {
+							break;
+						}
+						++seen;
 						TagEntry(a_menu, entry, table, counts);
 					}
 				}
