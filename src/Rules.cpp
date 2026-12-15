@@ -1,5 +1,6 @@
 #include "Rules.h"
 
+#include "IstIcons.h"
 #include "Settings.h"
 
 namespace SUII::Rules
@@ -691,21 +692,14 @@ namespace SUII::Rules
 		if (std::filesystem::is_directory(iconFolder, ec)) {
 			for (const auto& entry : std::filesystem::directory_iterator(iconFolder, ec)) {
 				if (entry.is_regular_file() && Lower(entry.path().extension().string()) == ".swf") {
-					g_iconLibraries.push_back(entry.path().filename().string());
+					const auto file = entry.path().filename().string();
+					if (!Settings::Get().iconSortingTags && Lower(file) == Lower(IstIcons::kLibraryFile)) {
+						continue;  // made from IconSortingTags' fonts, which are off
+					}
+					g_iconLibraries.push_back(file);
 				}
 			}
 			std::ranges::sort(g_iconLibraries, [](const auto& a, const auto& b) { return Lower(a) < Lower(b); });
-		}
-		// IconSortingTags puts its fonts in Data/Interface as loose files; the vanilla ones are in an archive.
-		if (Settings::Get().iconSortingTags) {
-			if (std::filesystem::exists("Data/Interface/fonts_en.gfx", ec)) {
-				REX::INFO("IconSortingTags' icons on (a loose Data/Interface/fonts_en.gfx is there)");
-			} else {
-				REX::WARN("IconSortingTags' icons on, but there is no loose Data/Interface/fonts_en.gfx: without its fonts its icons show as "
-						  "blanks or dots (bIconSortingTags = 0 puts the plugin's own icons in their place)");
-			}
-		} else {
-			REX::INFO("IconSortingTags' icons off (bIconSortingTags = 0): the rules' other icons stand in");
 		}
 		for (const auto& library : g_iconLibraries) {
 			REX::INFO("Icon library: {}/{}", iconFolder.string(), library);

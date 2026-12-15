@@ -1,4 +1,5 @@
 #include "AddressCheck.h"
+#include "IstIcons.h"
 #include "MenuTick.h"
 #include "MoviePatch.h"
 #include "Rules.h"
@@ -14,6 +15,8 @@ namespace
 			return;
 		}
 		if (a_msg->type == SFSE::MessagingInterface::kPostDataLoad) {
+			// IconSortingTags' icons as an icon library, from its fonts, before the libraries are listed.
+			SUII::IstIcons::Build();
 			// The load order and the forms exist from here on: work out each rule's FormID.
 			SUII::Rules::Load();
 			REX::INFO("Ready");

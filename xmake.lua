@@ -2,7 +2,7 @@
 set_xmakever("3.0.0")
 
 set_project("StarUIInjectorSF")
-set_version("0.11.0")
+set_version("0.11.1")
 set_license("GPL-3.0")
 
 set_arch("x64")
@@ -16,7 +16,7 @@ set_defaultmode("releasedbg")  -- optimized, with a .pdb for crash loggers such 
 -- CommonLibSF (OSF's fork) is expected next to this project, in ../commonlibsf, see README: "Build".
 includes("../commonlibsf")
 
--- zlib, to unpack and repack StarUI's movies (src/SwfPatch.cpp).
+-- zlib, to unpack and repack StarUI's movies (src/SwfPatch.cpp) and read IconSortingTags' fonts (src/IstIcons.cpp).
 add_requires("zlib")
 
 target("StarUIInjectorSF", function()

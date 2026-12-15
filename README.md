@@ -69,7 +69,7 @@ StarUI's icon classes: `Cats.Aids`, `Cats.All`, `Cats.Ammo`, `Cats.Apparel`, `Ca
 
 The plugin's icon library (`Data\Interface\StarUIInjector\StarUIInjectorSF Icons.swf`) has these classes: `StarUIInjector.Pants`, `StarUIInjector.Shirt`, `StarUIInjector.Hat`, `StarUIInjector.Watch`, `StarUIInjector.Glasses`, `StarUIInjector.Boots`, `StarUIInjector.FuelCan`, `StarUIInjector.FuelCanEmpty`, `StarUIInjector.FuelCase`, `StarUIInjector.Flame`, `StarUIInjector.Snowflake`, `StarUIInjector.Hazard`, `StarUIInjector.ClaimBeacon`, `StarUIInjector.ShipRemote`, `StarUIInjector.Crew`, `StarUIInjector.RayGun`, `StarUIInjector.Sliders`, `StarUIInjector.AIChat`, `StarUIInjector.ChatLog`, `StarUIInjector.Parcel`, `StarUIInjector.Jetpack`, `StarUIInjector.Jacket`, `StarUIInjector.Necklace`, `StarUIInjector.Mask`, `StarUIInjector.Headphones`, `StarUIInjector.Belt`, `StarUIInjector.Gloves`, `StarUIInjector.Backpack`, `StarUIInjector.CyberArm`, `StarUIInjector.Blocked`; for weapons, `StarUIInjector.X` with X one of `Pistol`, `Rifle`, `Shotgun` and `Heavy` followed by one of `Physical`, `Energy`, `Particle` and `EM` (the weapon with a cartridge, a bolt, an atom or a magnet); for chems and treatments, `StarUIInjector.DrugHealth`, `DrugCarry`, `DrugRanged`, `DrugMelee`, `DrugResist`, `DrugEnergyResist`, `DrugAccuracy`, `DrugOxygen`, `DrugSpeed`, `DrugStealth`, `DrugSlowTime`, `DrugSpeech`, `DrugMind`, `DrugAddiction`, `DrugBandage` and `DrugAntibiotic`; and `StarUIInjector.Astra`.
 
-It also has `StarUIInjector.IST_XXXX` for every icon of [IconSortingTags](https://www.nexusmods.com/starfield/mods/312)' fonts (`IST_F0E0` to `IST_F89C`, the character `U+XXXX`): a text field in `$MAIN_Font` showing that character, scaled and placed so the icon fills StarUI's 64-unit grid like the plugin's own icons. The icons themselves are not in the library: IconSortingTags' fonts draw them in the game, so those classes need IconSortingTags installed (and show blanks or dots without it). With `bIconSortingTags = 0` the rule files' `IST_` classes are left out and the next class each rule names stands in (the rule files that come with the plugin name the plugin's own drawing after each `IST_` class where there is one).
+[IconSortingTags](https://www.nexusmods.com/starfield/mods/312)' icons are classes too, `StarUIInjector.IST_XXXX` for its character `U+XXXX` (`IST_F0E0` to `IST_F89C`), but they are not shipped with the plugin. IconSortingTags draws its icons as characters of the game's fonts, which it replaces; when the game's data has loaded, the plugin reads the outlines of the characters the rule files name from those fonts (a loose `Data/Interface/fonts_en.gfx`, its `NB Architekt Light`) and writes them as an icon library, `Data/Interface/StarUIInjector/IconSortingTags Icons.swf` (under Mod Organizer, in Overwrite): each icon a white shape of the outline, centered in StarUI's 64-unit grid like the plugin's own icons. The file is rewritten only when it changes, so a new `IST_` class in a rule file, or a new version of IconSortingTags, shows from the next start. Without IconSortingTags there is no such library, and the next class each rule names stands in, as with `bIconSortingTags = 0` (the rule files that come with the plugin name the plugin's own drawing after each `IST_` class where there is one).
 
 The plugin comes with rule files for:
 
@@ -88,7 +88,7 @@ The plugin comes with rule files for:
 
 Every `.swf` file in `Data\Interface\StarUIInjector` is an icon library: when a menu opens, the plugin loads it into the application domain of StarUI's own icon library, where StarUI looks icon classes up by name. An icon is a class there that StarUI can build like its own: a sprite extending `M8r.Starfield.Gfx.IconBaseAdapt` (for StarUI's 64-unit grid) holding a white shape, which StarUI colors. `tools/icons` builds the plugin's library from shapely silhouettes (`python build_icons.py "<path>/StarUIInjectorSF Icons.swf"`); other mods can ship their own library with classes in a package of their own.
 
-The `IST_XXXX` classes extend `StarUIInjector.GlyphIcon`, which adds the text field and reports the 64-unit grid as its size to StarUI. Where each icon's ink sits in IconSortingTags' font is measured once, from its `fonts_en.gfx`, into `tools/icons/ist_glyphs.json` (`python ist_metrics.py "<IconSortingTags>/Interface/fonts_en.gfx"`), and the build places each class's field from those numbers.
+The library of IconSortingTags' icons is written by `src/IstIcons.cpp`: a `DefineShape3` for each character's outline as it is in the font, a sprite placing it, and a class for the sprite, subclassing StarUI's `IconBaseAdapt` like the plugin's own icons.
 
 To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log lists every item its lists show.
 
@@ -99,7 +99,7 @@ To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log
 - `bEnabled`: 0 keeps the plugin from loading.
 - `bProbeLog`: the first time each list of the inventory, container and barter menus shows items in a game session, log every item in it: its FormID, plugin and FormID within it, EditorID, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per list.
 - `bDebugLog` (on by default while the plugin is being tested): log every item the plugin retags and every EditorID pattern match, whether StarUI kept the new tag, and how lists were refreshed.
-- `bIconSortingTags`: 0 leaves IconSortingTags' icons (`StarUIInjector.IST_XXXX`) out of the rule files, so the next class each rule names is used instead (the plugin's own icons, or StarUI's); the log says whether IconSortingTags' loose `fonts_en.gfx` is there.
+- `bIconSortingTags`: 0 leaves IconSortingTags' icons (`StarUIInjector.IST_XXXX`) out of the rule files, so the next class each rule names is used instead (the plugin's own icons, or StarUI's), and writes no library of them; the log says how many icons it took from IconSortingTags' fonts.
 - `bNameIcons`: 0 turns the rule files' name icons off (for a game without IconSortingTags' fonts, say); `iMaxNameIcons` (4) is the most icons after one name, and `iNameIconSpacing` (4) the space after each icon, in pixels.
 - `bPatchStarUIParser`: patch StarUI's menu movies in memory as the game loads them, so StarUI's own parser asks the plugin for each item's tag (see "How it works"). `sPatchedMovies` lists the movies by file name; the default is StarUI's six menus (inventory, container and barter, each also in `_lrg`).
 
@@ -134,7 +134,7 @@ The build copies `StarUIInjectorSF.dll` and its `.pdb` to `dist/Data/SFSE/Plugin
 
 ## Credits
 
-The icons the `IST_XXXX` classes show are IconSortingTags' (by its author, on [Nexus Mods](https://www.nexusmods.com/starfield/mods/312)), drawn from its fonts; most of `Misc.ini`'s rules follow its `HeaderRules.txt`.
+The icons the `IST_XXXX` classes show are IconSortingTags' (by its author, on [Nexus Mods](https://www.nexusmods.com/starfield/mods/312)), read from its fonts on the player's machine; most of `Misc.ini`'s rules follow its `HeaderRules.txt`.
 
 ## License
 
