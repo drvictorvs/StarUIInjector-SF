@@ -81,8 +81,9 @@ namespace SUII::Rules
 		bool          quest{ false };  // a quest item the player carries
 	};
 
-	// [Variants]: "tag + condition & condition = icon class [| fallback ...], RRGGBB" gives items
-	// with that tag that meet the conditions a copy of the tag with another icon and/or color.
+	// [Variants]: "tag | tag + condition & condition = icon class [| fallback ...], RRGGBB" gives
+	// items with one of those tags that meet the conditions a copy of the tag with another icon and/or
+	// color.
 	struct Variant
 	{
 		std::string                  id;           // "v3", unique in the session
@@ -95,9 +96,10 @@ namespace SUII::Rules
 	// The first [Variants] rule the entry meets, or nullptr.
 	const Variant* VariantFor(const Entry& a_entry);
 
-	// [NameIcons]: "condition & condition = character, RRGGBB". The characters of every rule the
-	// entry meets (each character once, at most a_max), as HTML for StarUI's name field; "" for none.
-	std::string NameIcons(const Entry& a_entry, std::size_t a_max);
+	// [NameIcons]: "condition & condition = character(s), RRGGBB". The icons of every rule the entry
+	// meets, in order (an icon whose first character is already shown is skipped; at most a_max), with
+	// a_spacing pixels after each, as HTML for StarUI's name field; "" for none.
+	std::string NameIcons(const Entry& a_entry, std::size_t a_max, std::uint32_t a_spacing);
 
 	std::size_t VariantCount();
 	std::size_t NameIconCount();

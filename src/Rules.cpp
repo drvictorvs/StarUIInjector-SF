@@ -57,7 +57,7 @@ namespace SUII::Rules
 
 		struct VariantRule
 		{
-			std::string            tagGlob;  // lower case
+			std::vector<std::string> tagGlobs;  // lower case; any of them
 			std::vector<Condition> conditions;
 			Variant                variant;
 		};
@@ -391,8 +391,12 @@ namespace SUII::Rules
 		{
 			const auto plus = a_key.find('+');
 			VariantRule rule;
-			rule.tagGlob = Lower(Trim(std::string_view(a_key).substr(0, plus)));
-			if (rule.tagGlob.empty() ||
+			for (const auto& glob : Split(std::string_view(a_key).substr(0, plus), '|')) {
+				if (!glob.empty()) {
+					rule.tagGlobs.push_back(Lower(glob));
+				}
+			}
+			if (rule.tagGlobs.empty() ||
 				(plus != std::string::npos && !ParseConditions(std::string_view(a_key).substr(plus + 1), &rule.conditions, a_source))) {
 				REX::WARN("{}: \"{}\" is not tag + conditions", a_source, a_key);
 				return;
@@ -793,7 +797,7 @@ namespace SUII::Rules
 		const auto  tag = Lower(a_entry.tag);
 		const auto* facts = static_cast<const Facts*>(nullptr);
 		for (const auto& rule : g_variantRules) {
-			if (!GlobMatch(rule.tagGlob, tag)) {
+			if (std::ranges::none_of(rule.tagGlobs, [&](const std::string& a_glob) { return GlobMatch(a_glob, tag); })) {
 				continue;
 			}
 			if (!facts) {
@@ -806,23 +810,34 @@ namespace SUII::Rules
 		return nullptr;
 	}
 
-	std::string NameIcons(const Entry& a_entry, std::size_t a_max)
+	std::string NameIcons(const Entry& a_entry, std::size_t a_max, std::uint32_t a_spacing)
 	{
 		if (g_nameIconRules.empty() || a_max == 0) {
 			return {};
 		}
+		// The length of the UTF-8 sequence that starts with a byte.
+		const auto charLength = [](unsigned char a_lead) { return a_lead < 0x80 ? 1u : a_lead < 0xE0 ? 2u : a_lead < 0xF0 ? 3u : 4u; };
 		const auto&                     facts = FactsFor(a_entry.formID);
 		std::string                     html;
-		std::unordered_set<std::string> shown;
+		std::unordered_set<std::string> shown;  // each icon's first character: two effects of one kind show once
 		for (const auto& rule : g_nameIconRules) {
 			if (shown.size() >= a_max) {
 				break;
 			}
-			if (shown.contains(rule.character) || !MeetsAll(rule.conditions, a_entry, facts)) {
+			const auto& text = rule.character;
+			const auto  head = text.substr(0, std::min<std::size_t>(charLength(static_cast<unsigned char>(text[0])), text.size()));
+			if (shown.contains(head) || !MeetsAll(rule.conditions, a_entry, facts)) {
 				continue;
 			}
-			shown.insert(rule.character);
-			html += rule.color ? std::format("<font color='#{:06X}'>{}</font>", *rule.color, rule.character) : rule.character;
+			shown.insert(head);
+			// Space after each icon (letterSpacing on its last character, so an icon made of two
+			// characters, such as O2 and an arrow, stays together).
+			std::size_t last = text.size();
+			do {
+				--last;
+			} while (last > 0 && (static_cast<unsigned char>(text[last]) & 0xC0) == 0x80);
+			std::string icon = a_spacing ? text.substr(0, last) + std::format("<font letterSpacing='{}'>{}</font>", a_spacing, text.substr(last)) : text;
+			html += rule.color ? std::format("<font color='#{:06X}'>{}</font>", *rule.color, icon) : icon;
 		}
 		return html;
 	}

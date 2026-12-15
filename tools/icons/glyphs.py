@@ -210,13 +210,41 @@ def glasses():
 
 
 
+BOOT_SVG_PATH = (
+    "M512,325.646c0-45.698-37.178-82.876-82.876-82.876h-27.106v64.415c0,10.191-8.262,18.453-18.453,18.453"
+    "c-10.191,0-18.453-8.262-18.453-18.453V242.77h-36.905v64.415c0,10.191-8.262,18.453-18.453,18.453"
+    "c-10.191,0-18.453-8.262-18.453-18.453c0-8.429,0-118.222,0-163.047h7.504c10.191,0,18.453-8.262,18.453-18.453V34.571"
+    "c0-10.191-8.262-18.453-18.453-18.453H18.453C8.262,16.118,0,24.38,0,34.571v91.115c0,10.191,8.262,18.453,18.453,18.453h7.504"
+    "v84.264l157.671,157.671h-52.191L25.957,280.592c0,10.946,0,187.661,0,196.838c0,10.191,8.262,18.453,18.453,18.453h449.14"
+    "c10.191,0,18.453-8.262,18.453-18.453C512,473.67,512,329.22,512,325.646z M36.905,107.233v-54.21h243.449v54.21"
+    "C272.228,107.233,54.963,107.233,36.905,107.233z M475.096,458.979h-0.001H62.862v-36c6.741,0,404.573,0,412.235,0V458.979z"
+)
+
+
+def svg_shape(path_d, size, margin=2.0, samples=24):
+    """An SVG path (even-odd fill) as a silhouette in the 64 grid: fitted into [margin, 64 - margin], centered."""
+    from svgpathtools import parse_path
+    path = parse_path(path_d)
+    shape = None
+    for sub in path.continuous_subpaths():
+        pts = []
+        for seg in sub:
+            n = 1 if seg.__class__.__name__ == "Line" else samples
+            pts.extend((seg.point(t / n).real, seg.point(t / n).imag) for t in range(n))
+        poly = Polygon(pts).buffer(0)
+        shape = poly if shape is None else shape.symmetric_difference(poly)
+    x0, y0, x1, y1 = shape.bounds
+    scale = (64 - 2 * margin) / max(x1 - x0, y1 - y0)
+    shape = affinity.scale(shape, scale, scale, origin=(0, 0))
+    x0, y0, x1, y1 = shape.bounds
+    return affinity.translate(shape, 32 - (x0 + x1) / 2, 32 - (y0 + y1) / 2)
+
+
 def boots():
-    upper = Polygon([(16, 4), (40, 4), (40, 33), (49, 37), (56, 42), (59, 47), (59, 51), (9, 51), (10, 42), (16, 38)])
-    upper = upper.buffer(2, quad_segs=R).buffer(-2, quad_segs=R)
-    cuff = Polygon([(8, 10.5), (48, 10.5), (48, 13.5), (8, 13.5)])
-    heel = rbox(9, 54, 24, 61.5, 1.5)
-    sole = rbox(28, 54, 61, 59.5, 2.5)
-    return unary_union([upper.difference(cuff), heel, sole])
+    # SVG Repo's "boot boots" icon (512x512): its outline minus the cuff and sole bands, scaled into
+    # the 64 grid.
+    return svg_shape(BOOT_SVG_PATH, 512.0, margin=3)
+
 
 # ------------------------------------------------------------------ AI Settled Systems
 def sparkle(cx, cy, r, waist=0.28):

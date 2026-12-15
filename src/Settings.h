@@ -20,6 +20,7 @@ namespace SUII
 		// rule files' icons are characters of IconSortingTags' fonts (its fonts_*.gfx must be installed).
 		bool          nameIcons{ true };
 		std::uint32_t maxNameIcons{ 4 };
+		std::uint32_t nameIconSpacing{ 4 };  // pixels after each icon
 
 		static Settings& Get()
 		{

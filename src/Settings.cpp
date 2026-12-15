@@ -82,6 +82,12 @@ namespace SUII
 				} catch (...) {
 					REX::WARN("iMaxNameIcons: \"{}\" is not a number", value);
 				}
+			} else if (key == "inameiconspacing") {
+				try {
+					nameIconSpacing = static_cast<std::uint32_t>(std::stoul(value));
+				} catch (...) {
+					REX::WARN("iNameIconSpacing: \"{}\" is not a number", value);
+				}
 			} else if (key == "bpatchstaruiparser") {
 				patchStarUIParser = ParseBool(value, patchStarUIParser);
 			} else if (key == "spatchedmovies") {

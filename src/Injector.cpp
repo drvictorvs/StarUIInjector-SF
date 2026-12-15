@@ -815,7 +815,7 @@ namespace SUII::Injector
 				return;
 			}
 			a_entry.SetMember(kNamedKey, Value(true));
-			const auto icons = Rules::NameIcons(a_info, Settings::Get().maxNameIcons);
+			const auto icons = Rules::NameIcons(a_info, Settings::Get().maxNameIcons, Settings::Get().nameIconSpacing);
 			if (icons.empty()) {
 				return;
 			}
