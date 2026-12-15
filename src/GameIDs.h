@@ -25,4 +25,9 @@ namespace SUII::GameID
 	inline constexpr REL::ID     FileOpener_OpenFileEx{ 130812 };
 	inline constexpr REL::ID     BethesdaMemoryFileVTable{ 475667 };   // .?AVMemoryFile@ScaleformFile@@
 	inline constexpr REL::ID     ScaleformMemoryFileVTable{ 304105 };  // .?AVMemoryFile@Scaleform@@
+
+	// ExtraDataList::HasQuestObjectAlias (QuestItems.h): what Papyrus' ObjectReference.IsQuestItem
+	// (native function 118367) calls with the reference's extra data. True if an alias on it, or on the
+	// persistent reference it points to, has the quest object flag.
+	inline constexpr REL::ID HasQuestObjectAlias{ 45044 };
 }

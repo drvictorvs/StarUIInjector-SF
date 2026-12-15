@@ -99,6 +99,9 @@ namespace SUII::Address
 			// Everything in GameIDs.h, and the CommonLibSF calls the plugin makes.
 			const Need needs[]{
 				{ GameID::AdvanceMenus.id(), "advance menus" },
+				{ GameID::HasQuestObjectAlias.id(), "ExtraDataList::HasQuestObjectAlias" },
+				{ RE::ID::PlayerCharacter::Singleton.id(), "PlayerCharacter singleton" },
+				{ RE::RTTI::BGSKeywordForm.id(), "BGSKeywordForm's type information" },
 				{ GameID::kAdvanceMenusA.function.id(), GameID::kAdvanceMenusA.name },
 				{ RE::ID::UI::Singleton.id(), "UI singleton" },
 				{ RE::ID::UI::IsMenuOpen.id(), "UI::IsMenuOpen" },

@@ -63,6 +63,46 @@ namespace SUII::Rules
 
 	std::size_t ColorCount();
 
+	// ------------------------------------------------------------------ variants and name icons
+	// What the plugin knows about one menu entry when StarUI parses it.
+	enum Damage : std::uint32_t
+	{
+		kPhysical = 1 << 0,  // the menu data's iElementalType 0
+		kElectric = 1 << 1,  // 1
+		kEM = 1 << 2,        // 2, electromagnetic
+		kEnergy = 1 << 3,    // 3
+	};
+
+	struct Entry
+	{
+		std::uint32_t formID{ 0 };
+		std::string   tag;          // the item's tag so far (a rule's or StarUI's)
+		std::uint32_t damage{ 0 };  // Damage flags, from the entry's aElementalStats
+		bool          quest{ false };  // a quest item the player carries
+	};
+
+	// [Variants]: "tag + condition & condition = icon class [| fallback ...], RRGGBB" gives items
+	// with that tag that meet the conditions a copy of the tag with another icon and/or color.
+	struct Variant
+	{
+		std::string                  id;           // "v3", unique in the session
+		std::vector<std::string>     iconClasses;  // empty: the tag's own icon
+		std::optional<std::uint32_t> color;        // empty: the tag's own color
+		std::string                  text;         // the rule as written, for the log
+		std::string                  source;
+	};
+
+	// The first [Variants] rule the entry meets, or nullptr.
+	const Variant* VariantFor(const Entry& a_entry);
+
+	// [NameIcons]: "condition & condition = character, RRGGBB". The characters of every rule the
+	// entry meets (each character once, at most a_max), as HTML for StarUI's name field; "" for none.
+	std::string NameIcons(const Entry& a_entry, std::size_t a_max);
+
+	std::size_t VariantCount();
+	std::size_t NameIconCount();
+	bool        WantsQuestItems();  // some rule has the quest condition
+
 	// The icon libraries to load into StarUI's menus: every .swf in Data/Interface/StarUIInjector,
 	// in name order (file names only).
 	const std::vector<std::string>& IconLibraries();

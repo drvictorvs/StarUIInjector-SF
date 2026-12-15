@@ -1,5 +1,6 @@
 #include "Injector.h"
 
+#include "QuestItems.h"
 #include "Rules.h"
 #include "SwfPatch.h"
 #include "Settings.h"
@@ -647,12 +648,14 @@ namespace SUII::Injector
 			}
 		}
 
-		// ------------------------------------------------------------------ colors
-		// StarUI keeps one color per tag (tagsToClass[tag].color), so an item in a color of its own gets
-		// a copy of its tag in that color, "shirt~4C8DF0": the same icon class and sort, added to the
-		// table the first time it's needed.
+		// ------------------------------------------------------------------ an item's own copy of its tag
+		// StarUI keeps one icon class and one color per tag (tagsToClass[tag]), so an item with an icon
+		// or color of its own ([Variants], [Colors]) gets a copy of its tag, "pistol~v2" or
+		// "shirt~4C8DF0" (or both, "pistol~v2~F06A50"): the same definition but for the icon and color,
+		// added to the table the first time it's needed. StarUI also groups the sidebar by tag, so each
+		// copy is a group of its own.
 		std::mutex                      g_variantLock;
-		std::unordered_set<std::string> g_variants;  // every colored tag handed out (StarUI is given pointers into it)
+		std::unordered_set<std::string> g_variants;  // every copy handed out (StarUI is given pointers into it)
 
 		std::string Text(const Value& a_value)
 		{
@@ -663,16 +666,61 @@ namespace SUII::Injector
 			return a_value.IsStringW() ? Narrow(a_value.GetStringW()) : std::string();
 		}
 
-		// The colored copy of a_base, in StarUI's table; nullptr for a tag the table doesn't define (or
-		// one that is already a copy).
-		const char* ColorVariant(Root* a_root, Value& a_table, const std::string& a_base, std::uint32_t a_color)
+		double Number(const Value& a_value)
 		{
-			if (!a_root || a_base.empty() || a_base.find('~') != std::string::npos || !a_table.IsObject()) {
+			if (a_value.IsNumber()) {
+				return a_value.GetNumber();
+			}
+			if (a_value.IsInt()) {
+				return a_value.GetInt();
+			}
+			return a_value.IsUInt() ? a_value.GetUInt() : 0.0;
+		}
+
+		// The first of a variant's icon classes that the menu's icon libraries have.
+		std::string VariantClass(Root* a_root, const Rules::Variant& a_variant)
+		{
+			const auto& classes = a_variant.iconClasses;
+			auto*       menu = MenuFor(nullptr, a_root);
+			Value       library, domain;
+			if (menu && !menu->library.path.empty() && Resolve(a_root, menu->library, &library) && DomainOf(library, &domain)) {
+				for (const auto& cls : classes) {
+					if (HasDefinition(&domain, cls)) {
+						if (&cls != &classes.front()) {
+							REX::INFO("{}: variant {} (\"{}\"): no class {} in the menu; using {}", menu->name, a_variant.id, a_variant.text,
+								classes.front(), cls);
+						}
+						return cls;
+					}
+				}
+				REX::WARN("{}: variant {} (\"{}\"): none of its classes is in the menu", menu->name, a_variant.id, a_variant.text);
+			}
+			for (const auto& cls : classes) {
+				if (cls.starts_with("M8r.")) {
+					return cls;
+				}
+			}
+			return classes.back();
+		}
+
+		// The item's copy of a_base, in StarUI's table: with the variant's icon and color, then the color
+		// rule's color. nullptr when there's nothing to change, or for a tag the table doesn't define (or
+		// one that is already a copy).
+		const char* MakeVariant(Root* a_root, Value& a_table, const std::string& a_base, const Rules::Variant* a_variant,
+			std::optional<std::uint32_t> a_color)
+		{
+			if (!a_root || (!a_variant && !a_color) || a_base.empty() || a_base.find('~') != std::string::npos || !a_table.IsObject()) {
 				return nullptr;
 			}
-			const auto variant = std::format("{}~{:06X}", a_base, a_color);
-			Value      existing;
-			if (!a_table.GetMember(variant, &existing) || !existing.IsObject()) {
+			auto name = a_base;
+			if (a_variant) {
+				name += "~" + a_variant->id;
+			}
+			if (a_color) {
+				name += std::format("~{:06X}", *a_color);
+			}
+			Value existing;
+			if (!a_table.GetMember(name, &existing) || !existing.IsObject()) {
 				Value original;
 				if (!a_table.GetMember(a_base, &original) || !original.IsObject()) {
 					return nullptr;
@@ -682,22 +730,102 @@ namespace SUII::Injector
 				if (!def.IsObject()) {
 					return nullptr;
 				}
-				for (const char* key : { "cls", "filter", "sort" }) {
+				const bool newIcon = a_variant && !a_variant->iconClasses.empty();
+				for (const char* key : { "cls", "filter", "sort", "color" }) {
+					if (newIcon && (std::strcmp(key, "cls") == 0 || std::strcmp(key, "filter") == 0)) {
+						continue;  // a filter only goes with the class it was made for
+					}
 					if (Value v; original.GetMember(key, &v) && !v.IsUndefined()) {
 						def.SetMember(key, v);
 					}
 				}
-				def.SetMember("color", Value(static_cast<std::int32_t>(a_color)));
-				if (!a_table.SetMember(variant, def)) {
+				std::string cls;
+				if (newIcon) {
+					cls = VariantClass(a_root, *a_variant);
+					def.SetMember("cls", Value(cls.c_str()));
+				}
+				if (a_variant && a_variant->color) {
+					def.SetMember("color", Value(static_cast<std::int32_t>(*a_variant->color)));
+				}
+				if (a_color) {
+					def.SetMember("color", Value(static_cast<std::int32_t>(*a_color)));
+				}
+				if (!a_table.SetMember(name, def)) {
 					return nullptr;
 				}
 				if (Settings::Get().debugLog) {
 					const auto* menu = MenuFor(nullptr, a_root);
-					REX::INFO("{}: tag \"{}\" added: \"{}\" in {:06X}", menu ? menu->name : "?", variant, a_base, a_color);
+					REX::INFO("{}: tag \"{}\" added: \"{}\"{}{}{}", menu ? menu->name : "?", name, a_base,
+						a_variant ? " as \"" + a_variant->text + "\"" : std::string(), cls.empty() ? std::string() : " with " + cls,
+						a_color ? std::format(" in {:06X}", *a_color) : std::string());
 				}
 			}
 			const std::scoped_lock lock(g_variantLock);
-			return g_variants.insert(variant).first->c_str();
+			return g_variants.insert(name).first->c_str();
+		}
+
+		// The damage types the menu's data gives a weapon (iElementalType 0 physical, 1 electric, 2 EM,
+		// 3 energy, with a value above 0), as Rules::Damage flags.
+		std::uint32_t DamageOf(Value& a_entry)
+		{
+			Value stats, lengthValue;
+			if (!a_entry.GetMember("aElementalStats", &stats) || !stats.IsArray() || !stats.GetMember("length", &lengthValue)) {
+				return 0;
+			}
+			std::uint32_t flags = 0;
+			const auto    length = std::min<std::uint32_t>(UInt(lengthValue).value_or(0), 16);
+			for (std::uint32_t i = 0; i < length; ++i) {
+				Value stat, type, value;
+				if (!stats.GetMember(std::to_string(i), &stat) || !stat.IsObject()) {
+					continue;
+				}
+				stat.GetMember("iElementalType", &type);
+				stat.GetMember("fValue", &value);
+				if (const auto t = UInt(type); t && *t < 32 && Number(value) > 0) {
+					flags |= 1u << *t;
+				}
+			}
+			return flags;
+		}
+
+		// What the rules need to know about one menu entry.
+		Rules::Entry EntryFor(std::uint32_t a_formID, std::string a_tag, Value& a_entry)
+		{
+			Rules::Entry entry{ a_formID, std::move(a_tag) };
+			if (Rules::VariantCount() > 0 || Rules::NameIconCount() > 0) {
+				entry.damage = DamageOf(a_entry);
+			}
+			if (Rules::WantsQuestItems()) {
+				entry.quest = QuestItems::Contains(a_formID);
+			}
+			return entry;
+		}
+
+		// The [NameIcons] after the item's name in StarUI's lists: StarUI's rows show
+		// entry._starUI_sName (as HTML) when it's set, else sName. Once per entry object; the game sends
+		// new ones with each update.
+		constexpr auto kNamedKey = "_starUIInjectorNamed";
+
+		void AddNameIcons(Value& a_entry, const Rules::Entry& a_info)
+		{
+			if (!Settings::Get().nameIcons || Rules::NameIconCount() == 0 || !a_entry.IsObject()) {
+				return;
+			}
+			if (Value named; a_entry.GetMember(kNamedKey, &named) && named.IsBoolean()) {
+				return;
+			}
+			a_entry.SetMember(kNamedKey, Value(true));
+			const auto icons = Rules::NameIcons(a_info, Settings::Get().maxNameIcons);
+			if (icons.empty()) {
+				return;
+			}
+			Value name, own;
+			a_entry.GetMember("sName", &name);
+			if (a_entry.GetMember("_starUI_sName", &own) && (own.IsString() || own.IsStringW())) {
+				name = own;  // someone else's name for it: keep it
+			}
+			const auto text = Text(name) + " " + icons;
+			a_entry.SetMember("_starUI_sName", Value(text.c_str()));
 		}
 
 		struct TagCounts
@@ -707,7 +835,8 @@ namespace SUII::Injector
 			std::uint32_t unparsed{ 0 };
 		};
 
-		// Gives one entry its rule tag and color, if it has either and StarUI has parsed it.
+		// Gives one entry its rule tag, its own copy of the tag ([Variants], [Colors]) and its name icons,
+		// once StarUI has parsed it.
 		void TagEntry(MenuState& a_menu, Root* a_root, Value& a_entry, Value& a_table, TagCounts& a_counts)
 		{
 			if (!a_entry.IsObject()) {
@@ -721,25 +850,36 @@ namespace SUII::Injector
 			}
 			const auto* rule = Rules::TagFor(*id);
 			const auto  color = Rules::ColorFor(*id);
-			if (!rule && !color) {
+			const bool  extras = Rules::VariantCount() > 0 || (Settings::Get().nameIcons && Rules::NameIconCount() > 0);
+			if (!rule && !color && !extras) {
 				return;
 			}
-			++a_counts.matched;
 			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject()) {
-				++a_counts.unparsed;  // StarUI hasn't tagged it yet; a later pass will
-				if (Settings::Get().debugLog && a_menu.unparsedLogged.insert(*id).second) {
-					REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
+				if (rule || color) {
+					++a_counts.matched;
+					++a_counts.unparsed;  // StarUI hasn't tagged it yet; a later pass will
+					if (Settings::Get().debugLog && a_menu.unparsedLogged.insert(*id).second) {
+						REX::INFO("{}: {:08X} ({}) not parsed by StarUI yet", a_menu.name, *id, Rules::Describe(*id));
+					}
 				}
 				return;
 			}
 			Value tag;
 			parsed.GetMember("tag", &tag);
 			const auto current = Text(tag);
-			std::string wanted = rule ? *rule : current;
-			if (color) {
-				if (const char* colored = ColorVariant(a_root, a_table, wanted, *color)) {
-					wanted = colored;
-				}
+			const auto info = EntryFor(*id, rule ? *rule : current, a_entry);
+			AddNameIcons(a_entry, info);
+			if (current.find('~') != std::string::npos) {
+				return;  // the patched parser has given it its own copy already
+			}
+			const auto* variant = Rules::VariantFor(info);
+			if (!rule && !color && !variant) {
+				return;
+			}
+			++a_counts.matched;
+			std::string wanted = info.tag;
+			if (const char* own = MakeVariant(a_root, a_table, wanted, variant, color)) {
+				wanted = own;
 			}
 			if (wanted.empty() || current == wanted) {
 				return;
@@ -817,41 +957,42 @@ namespace SUII::Injector
 			return function;
 		}
 
-		// The patched parser also calls tagsToClass[kColorKey](entry.uFormID, parsed.tag, tagsToClass)
-		// just before it looks up the tag's definition, for every entry. StarUI's colors are per tag, so
-		// for an item a color rule names the plugin answers with a copy of the item's tag in that color,
-		// "shirt~4C8DF0" (same icon and sort, its own color), which it adds to the table the first time;
-		// for any other item it answers nothing and the parser keeps the tag.
-		constexpr auto kColorKey = SwfPatch::kColorKey;
+		// The patched parser also calls tagsToClass[kFinishKey](entry.uFormID, parsed.tag, tagsToClass,
+		// entry) just before it looks up the definition of the entry's tag, whoever chose it, for every
+		// entry. The plugin answers with the item's own copy of the tag when a [Variants] or [Colors]
+		// rule gives it an icon or color of its own (nothing otherwise, and the parser keeps the tag),
+		// and adds the item's [NameIcons] to the entry.
+		constexpr auto kFinishKey = SwfPatch::kFinishKey;
 
-		void ParserAsksColor(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
+		void ParserFinishes(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
 		{
-			if (!a_params.ret || a_params.argCount < 3 || !a_params.args) {
+			if (!a_params.ret || a_params.argCount < 4 || !a_params.args) {
 				return;
 			}
 			const auto id = UInt(a_params.args[0]);
 			if (!id) {
 				return;
 			}
-			const auto color = Rules::ColorFor(*id);
-			if (!color) {
-				return;
-			}
-			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
-			if (const char* variant = ColorVariant(root, a_params.args[2], Text(a_params.args[1]), *color)) {
-				*a_params.ret = Value(variant);
+			auto*      root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			auto&      entry = a_params.args[3];
+			const auto info = EntryFor(*id, Text(a_params.args[1]), entry);
+			AddNameIcons(entry, info);
+			const auto* variant = Rules::VariantFor(info);
+			const auto  color = Rules::ColorFor(*id);
+			if (const char* own = MakeVariant(root, a_params.args[2], info.tag, variant, color)) {
+				*a_params.ret = Value(own);
 			}
 		}
 
-		class ColorFunction : public RE::Scaleform::GFx::FunctionHandler
+		class FinishFunction : public RE::Scaleform::GFx::FunctionHandler
 		{
 		public:
-			void Call(const Params& a_params) override { ParserAsksColor(a_params); }
+			void Call(const Params& a_params) override { ParserFinishes(a_params); }
 		};
 
-		ColorFunction* ColorHandler()
+		FinishFunction* FinishHandler()
 		{
-			static auto* function = new ColorFunction();  // never released, like ParserHandler's
+			static auto* function = new FinishFunction();  // never released, like ParserHandler's
 			return function;
 		}
 
@@ -864,13 +1005,13 @@ namespace SUII::Injector
 			} else if (Settings::Get().debugLog) {
 				REX::INFO("{}: the plugin answers StarUI's parser (if StarUI is patched to ask)", a_menu.name);
 			}
-			if (Rules::ColorCount() == 0) {
+			if (Rules::ColorCount() == 0 && Rules::VariantCount() == 0 && (!Settings::Get().nameIcons || Rules::NameIconCount() == 0)) {
 				return;
 			}
-			Value colors;
-			a_root->CreateFunction(&colors, ColorHandler(), nullptr);
-			if (!a_table.SetMember(kColorKey, colors)) {
-				REX::WARN("{}: could not put the plugin's color function in StarUI's tag table", a_menu.name);
+			Value finish;
+			a_root->CreateFunction(&finish, FinishHandler(), nullptr);
+			if (!a_table.SetMember(kFinishKey, finish)) {
+				REX::WARN("{}: could not put the plugin's second function in StarUI's tag table", a_menu.name);
 			}
 		}
 

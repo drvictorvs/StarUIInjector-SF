@@ -361,6 +361,195 @@ def blocked():
     return unary_union([ring, bar.intersection(circ(32, 32, 26))])
 
 
+# ------------------------------------------------------------------ weapons by damage
+# A silhouette per weapon kind (facing right, leaving the bottom right corner free) and a badge per
+# damage family in that corner: physical (a cartridge), energy (a bolt), particle (an atom), EM (a magnet).
+def smooth(geom, r=1.2):
+    return geom.buffer(r, quad_segs=R).buffer(-r, quad_segs=R)
+
+
+def pistol_shape():
+    slide = rbox(5, 11, 58, 23, 2.5)
+    frame = rbox(18, 20, 50, 28, 2)
+    grip = smooth(Polygon([(10, 21), (27, 21), (20, 54), (3, 52)]), 2.5)
+    guard = stroke([(27, 27), (28, 35), (37, 35), (39, 27)], 3.2)
+    body = unary_union([slide, frame, grip, guard])
+    cuts = unary_union([box(44, 14.5, 55, 16.5), box(9, 15, 11.5, 19), box(13.5, 15, 16, 19)])
+    return body.difference(cuts)
+
+
+def rifle_shape():
+    stock = smooth(Polygon([(1, 18), (14, 19), (16, 28), (14, 35), (1, 40)]), 1.5)
+    receiver = rbox(12, 18, 44, 30, 2.5)
+    handguard = rbox(40, 18.5, 55, 29.5, 2)
+    barrel = rbox(52, 21.5, 63.5, 26.5, 1.5)
+    mag = smooth(Polygon([(26, 29), (34, 29), (32, 45), (23, 43)]), 1.2)
+    grip = smooth(Polygon([(15, 29), (22, 29), (19, 41), (12, 41)]), 1.5)
+    scope = rbox(17, 8, 39, 15, 3)
+    mount = box(24, 14, 32, 19)
+    body = unary_union([stock, receiver, handguard, barrel, mag, grip, scope, mount])
+    cuts = unary_union([box(43, 22, 52, 23.6), box(43, 25, 52, 26.6), box(14.5, 23, 15.8, 31)])
+    return body.difference(cuts)
+
+
+def shotgun_shape():
+    stock = smooth(Polygon([(1, 25), (14, 21), (16, 30), (2, 39)]), 1.5)
+    receiver = rbox(12, 19, 33, 31, 2.5)
+    barrel = rbox(30, 19.5, 63.5, 24.5, 1.5)
+    tube = rbox(30, 25.5, 58, 29.5, 1.5)
+    pump = rbox(36, 24, 51, 33, 2.5)
+    grip = smooth(Polygon([(14, 30), (21, 30), (18, 41), (11, 41)]), 1.5)
+    body = unary_union([stock, receiver, barrel, tube, pump, grip])
+    cuts = unary_union([box(38.5, 26, 39.7, 31.5), box(42, 26, 43.2, 31.5), box(45.5, 26, 46.7, 31.5)])
+    return body.difference(cuts)
+
+
+def heavy_shape():
+    tube = rbox(5, 13, 55, 29, 7)
+    flare = smooth(Polygon([(51, 13), (63.5, 9), (63.5, 33), (51, 29)]), 1)
+    rear = rbox(0.5, 15, 9, 27, 2)
+    grips = unary_union([smooth(Polygon([(19, 27), (26, 27), (25, 41), (18, 41)]), 1.5),
+                         smooth(Polygon([(33, 27), (40, 27), (39, 38), (32, 38)]), 1.5)])
+    sight = rbox(27, 6, 36, 14, 1.5)
+    body = unary_union([tube, flare, rear, grips, sight])
+    cuts = unary_union([box(12, 14.5, 13.4, 27.5), box(44, 14.5, 45.4, 27.5)])
+    return body.difference(cuts)
+
+
+BADGE = (52, 51)
+
+
+def badge_physical():
+    cx, cy = BADGE
+    tip = affinity.scale(circ(cx, cy - 5, 1), 5.5, 9).intersection(box(cx - 6, cy - 14, cx + 6, cy - 5))
+    bullet = unary_union([tip, box(cx - 5.5, cy - 5.5, cx + 5.5, cy - 3)])
+    case = unary_union([box(cx - 5.5, cy - 1.5, cx + 5.5, cy + 9), rbox(cx - 6.5, cy + 8, cx + 6.5, cy + 12, 1)])
+    return unary_union([bullet, case])
+
+
+def badge_energy():
+    cx, cy = BADGE
+    return smooth(Polygon([(cx + 4, cy - 13), (cx - 8, cy + 2), (cx - 1, cy + 2), (cx - 5, cy + 12),
+                           (cx + 9, cy - 4), (cx + 1.5, cy - 4), (cx + 6, cy - 13)]), 0.8)
+
+
+def badge_particle():
+    cx, cy = BADGE
+    ring = lambda a: affinity.rotate(affinity.scale(circ(cx, cy, 1), 12, 5), a, origin=(cx, cy))
+    orbit = lambda a: ring(a).difference(affinity.rotate(affinity.scale(circ(cx, cy, 1), 9.6, 2.8), a, origin=(cx, cy)))
+    return unary_union([orbit(45), orbit(-45), circ(cx, cy, 3.6)])
+
+
+def badge_em():
+    cx, cy = BADGE
+    u = stroke(arc_pts(cx, cy - 3, 7.5, 0, 180), 6.5, cap="flat")
+    legs = unary_union([box(cx - 10.75, cy - 12, cx - 4.25, cy - 3), box(cx + 4.25, cy - 12, cx + 10.75, cy - 3)])
+    magnet = unary_union([u, legs])
+    poles = unary_union([box(cx - 11, cy - 9.5, cx - 4, cy - 8), box(cx + 4, cy - 9.5, cx + 11, cy - 8)])
+    return magnet.difference(poles)
+
+
+def with_badge(shape, badge):
+    return unary_union([shape.difference(badge.buffer(3, quad_segs=R)), badge])
+
+
+WEAPONS = {"Pistol": pistol_shape, "Rifle": rifle_shape, "Shotgun": shotgun_shape, "Heavy": heavy_shape}
+BADGES = {"Physical": badge_physical, "Energy": badge_energy, "Particle": badge_particle, "EM": badge_em}
+
+
+# ------------------------------------------------------------------ drugs, by what they do
+def heart_plus():
+    heart = unary_union([circ(20, 22, 13), circ(44, 22, 13), Polygon([(8.5, 28), (55.5, 28), (32, 56)])])
+    heart = smooth(heart.intersection(box(0, 0, 64, 64)), 1.5)
+    plus = unary_union([box(29, 16, 35, 40), box(20, 25, 44, 31)])
+    return heart.difference(plus)
+
+
+def kettlebell():
+    handle = rbox(16, 4, 48, 30, 11).difference(rbox(23, 11, 41, 32, 6))
+    bell = circ(32, 40, 19)
+    base = box(18, 54, 46, 60)
+    body = unary_union([handle, bell, base]).intersection(box(0, 0, 64, 60))
+    return body.difference(rbox(24, 36, 40, 42, 3))
+
+
+def crosshair():
+    ring = circ(32, 32, 24).difference(circ(32, 32, 18))
+    ticks = unary_union([box(29, 2, 35, 20), box(29, 44, 35, 62), box(2, 29, 20, 35), box(44, 29, 62, 35)])
+    return unary_union([ring.difference(unary_union([box(29.5, 0, 34.5, 64), box(0, 29.5, 64, 34.5)]).buffer(1.5)), ticks, circ(32, 32, 4)])
+
+
+def fist():
+    knuckles = unary_union([rbox(x, 12, x + 11, 32, 5) for x in (12, 22, 32, 42)])
+    palm = rbox(12, 24, 53, 50, 7)
+    thumb = affinity.rotate(rbox(5, 29, 33, 40, 5.5), 8, origin=(19, 34))
+    wrist = rbox(18, 48, 47, 62, 3)
+    gaps = unary_union([box(x - 0.8, 10, x + 0.8, 27) for x in (22, 32, 42)])
+    hand = unary_union([knuckles, palm]).difference(gaps).difference(thumb.buffer(2))
+    return unary_union([hand, thumb, wrist.difference(palm.buffer(1.8))])
+
+
+def shield():
+    outline = smooth(Polygon([(32, 3), (56, 11), (55, 34), (46, 50), (32, 61), (18, 50), (9, 34), (8, 11)]), 3)
+    inner = smooth(Polygon([(32, 10), (49, 16), (48, 33), (41, 45), (32, 53)]), 1)
+    return outline.difference(inner)
+
+
+def eye():
+    lid = affinity.scale(circ(32, 32, 1), 29, 17).intersection(
+        unary_union([affinity.scale(circ(32, 50, 1), 40, 34), affinity.scale(circ(32, 14, 1), 40, 34)]))
+    lens = unary_union([circ(32, 32, 30).intersection(circ(32, 72, 52)).intersection(circ(32, -8, 52))])
+    white = lens.difference(lens.buffer(-4.5))
+    iris = circ(32, 32, 10).difference(circ(32, 32, 4))
+    return unary_union([white, iris])
+
+
+def oxygen():
+    o = circ(24, 30, 19).difference(circ(24, 30, 12.5))
+    two = stroke([(42, 45), (44.5, 41), (49, 40), (53, 42), (53, 46), (43, 58), (55, 58)], 4.6)
+    return unary_union([o, two])
+
+
+def chevrons():
+    def chevron(x):
+        return smooth(Polygon([(x, 10), (x + 12, 10), (x + 28, 32), (x + 12, 54), (x, 54), (x + 16, 32)]), 1)
+    return unary_union([chevron(2), chevron(20), chevron(38)]).intersection(box(0, 0, 64, 64))
+
+
+def eye_slash():
+    e = eye()
+    bar = affinity.rotate(rbox(4, 29, 60, 35, 2), -40, origin=(32, 32))
+    return unary_union([e.difference(bar.buffer(3.2)), bar])
+
+
+def hourglass():
+    caps = unary_union([rbox(12, 3, 52, 9, 2), rbox(12, 55, 52, 61, 2)])
+    glass = smooth(Polygon([(16, 9), (48, 9), (48, 14), (35, 31), (35, 33), (48, 50), (48, 55), (16, 55), (16, 50), (29, 33), (29, 31), (16, 14)]), 1.5)
+    inside = smooth(Polygon([(21, 13), (43, 13), (32, 28), (32, 36), (43, 51), (21, 51), (32, 36), (32, 28)]), 0.5)
+    sand = unary_union([Polygon([(25, 18), (39, 18), (32, 27)]), Polygon([(32, 40), (42, 51), (22, 51)])])
+    return unary_union([caps, glass.difference(inside), sand])
+
+
+def speech():
+    b = bubble(3, 6, 61, 46, 12, [(14, 43), (10, 59), (28, 43)])
+    dots = unary_union([circ(x, 26, 4.2) for x in (19, 32, 45)])
+    return b.difference(dots)
+
+
+def lightbulb():
+    bulb = unary_union([circ(32, 24, 19), smooth(Polygon([(19, 34), (45, 34), (40, 46), (24, 46)]), 1)])
+    base = unary_union([rbox(23, 46, 41, 51, 2), rbox(24, 53, 40, 57, 2), rbox(27, 58.5, 37, 62, 1.5)])
+    filament = stroke([(26, 26), (29, 32), (32, 26), (35, 32), (38, 26)], 2.6)
+    return unary_union([bulb.difference(filament.buffer(0.8)).difference(stroke([(32, 32), (32, 44)], 2.6)), base])
+
+
+def pill_slash():
+    pill = affinity.rotate(rbox(4, 21, 60, 43, 11), -40, origin=(32, 32))
+    split = affinity.rotate(box(31, 18, 33, 46), -40, origin=(32, 32))
+    bar = affinity.rotate(rbox(1, 28.5, 63, 35.5, 1.5), 50, origin=(32, 32))
+    return unary_union([pill.difference(split).difference(bar.buffer(3.5)), bar]).intersection(box(0, 0, 64, 64))
+
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -394,6 +583,24 @@ GLYPHS = {
     "CyberArm": cyber_arm,
     "Blocked": blocked,
 }
+for _kind, _shape in WEAPONS.items():
+    for _family, _badge in BADGES.items():
+        GLYPHS[_kind + _family] = (lambda s=_shape, b=_badge: with_badge(s(), b()))
+GLYPHS.update({
+    "DrugHealth": heart_plus,
+    "DrugCarry": kettlebell,
+    "DrugRanged": crosshair,
+    "DrugMelee": fist,
+    "DrugResist": shield,
+    "DrugAccuracy": eye,
+    "DrugOxygen": oxygen,
+    "DrugSpeed": chevrons,
+    "DrugStealth": eye_slash,
+    "DrugSlowTime": hourglass,
+    "DrugSpeech": speech,
+    "DrugMind": lightbulb,
+    "DrugAddiction": pill_slash,
+})
 
 
 def polys(geom):

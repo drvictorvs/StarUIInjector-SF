@@ -482,7 +482,7 @@ namespace SUII::SwfPatch
 			}
 			const auto has = [&](const char* a_key) { return std::ranges::find(abc.strings, std::string_view{ a_key }) != abc.strings.end(); };
 			if (has(kAskKey)) {
-				return fail(Outcome::kAlreadyPatched, has(kColorKey) ? "StarUI's parser already asks the plugin" :
+				return fail(Outcome::kAlreadyPatched, has(kFinishKey) ? "StarUI's parser already asks the plugin" :
 				                                                         "StarUI's parser already asks the plugin for tags, but not for colors");
 			}
 			const auto bodyIt = std::ranges::find_if(abc.bodies, [&](const Body& b) { return b.method == *method; });
@@ -570,9 +570,9 @@ namespace SUII::SwfPatch
 
 			// The new strings and multinames go at the end of their pools.
 			const auto askString = static_cast<std::uint32_t>(abc.strings.size());
-			const auto colorString = askString + 1;
+			const auto finishString = askString + 1;
 			const auto askName = static_cast<std::uint32_t>(abc.multinames.size());
-			const auto colorName = askName + 1;
+			const auto finishName = askName + 1;
 			const auto nsset = abc.multinames[*mnId].nsset;
 
 			// A block of inserted code. Its branches either stay inside it or go to StarUI's code;
@@ -633,14 +633,14 @@ namespace SUII::SwfPatch
 			ask.opU(Op::kKill, 6);             // no function
 
 			// At T, which every path to the tag's definition now goes through:
-			//     var color = tagsToClass[kColorKey];      // local 6 again
-			//     if (color) {
-			//         color = color(entry.uFormID, parsed.tag, tagsToClass);
-			//         if (color) parsed.tag = color;       // the tag in the item's color
+			//     var finish = tagsToClass[kFinishKey];    // local 6 again
+			//     if (finish) {
+			//         finish = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
+			//         if (finish) parsed.tag = finish;     // the item's own copy of its tag (icon, color)
 			//     }
 			Block color;
 			color.op(Op::kGetLocal3);
-			color.opU(Op::kGetProperty, colorName);
+			color.opU(Op::kGetProperty, finishName);
 			color.op(Op::kDup);
 			color.opU(Op::kSetLocal, 6);
 			color.op(Op::kConvertB);
@@ -652,7 +652,8 @@ namespace SUII::SwfPatch
 			color.opU(Op::kGetLocal, 5);
 			color.opU(Op::kGetProperty, mnGetTag); // color, global, uFormID, tag
 			color.op(Op::kGetLocal3);              // color, global, uFormID, tag, tagsToClass
-			color.opU(Op::kCall, 3);               // answer
+			color.opU(Op::kGetLocal, 4);           // color, global, uFormID, tag, tagsToClass, entry
+			color.opU(Op::kCall, 4);               // answer
 			color.opU(Op::kSetLocal, 6);
 			color.opU(Op::kGetLocal, 6);
 			color.op(Op::kConvertB);
@@ -704,7 +705,7 @@ namespace SUII::SwfPatch
 			// The method body, rebuilt.
 			std::vector<std::uint8_t> newBody;
 			PutU30(newBody, body.method);
-			PutU30(newBody, std::max<std::uint32_t>(body.maxStack, 5) + 1);
+			PutU30(newBody, std::max<std::uint32_t>(body.maxStack, 6) + 1);
 			PutU30(newBody, body.localCount);
 			PutU30(newBody, body.initScope);
 			PutU30(newBody, body.maxScope);
@@ -722,14 +723,14 @@ namespace SUII::SwfPatch
 			std::vector<std::uint8_t> out;
 			out.reserve(bytes.size() + newCode.size() - code.size() + 128);
 			Append(out, bytes.subspan(0, abc.stringCountAt));
-			PutU30(out, colorString + 1);
+			PutU30(out, finishString + 1);
 			Append(out, bytes.subspan(abc.stringEntriesAt, abc.stringsEnd - abc.stringEntriesAt));
 			putString(out, kAskKey);
-			putString(out, kColorKey);
+			putString(out, kFinishKey);
 			Append(out, bytes.subspan(abc.stringsEnd, abc.multinameCountAt - abc.stringsEnd));
-			PutU30(out, colorName + 1);
+			PutU30(out, finishName + 1);
 			Append(out, bytes.subspan(abc.multinameEntriesAt, abc.multinamesEnd - abc.multinameEntriesAt));
-			for (const auto key : { askString, colorString }) {
+			for (const auto key : { askString, finishString }) {
 				out.push_back(0x09);  // Multiname: the key in uFormID's namespace set
 				PutU30(out, key);
 				PutU30(out, nsset);

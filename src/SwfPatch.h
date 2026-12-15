@@ -12,7 +12,7 @@ namespace SUII::SwfPatch
 {
 	// The keys StarUI's patched parser reads in FormTags.tagsToClass: the plugin's functions.
 	inline constexpr const char* kAskKey = "__starUIInjectorTag";      // the item's tag
-	inline constexpr const char* kColorKey = "__starUIInjectorColor";  // the item's tag in its color
+	inline constexpr const char* kFinishKey = "__starUIInjectorFinish";  // the item's own copy of its tag, and its name
 
 	enum class Outcome
 	{
@@ -42,10 +42,10 @@ namespace SUII::SwfPatch
 	// `parsed.tagDef = tagsToClass[parsed.tag]`. And just before that lookup, which every path now
 	// goes through:
 	//
-	//     var color = tagsToClass["__starUIInjectorColor"];  // local 6 again
-	//     if (color) {
-	//         color = color(entry.uFormID, parsed.tag, tagsToClass);
-	//         if (color) parsed.tag = color;
+	//     var finish = tagsToClass["__starUIInjectorFinish"];  // local 6 again
+	//     if (finish) {
+	//         finish = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
+	//         if (finish) parsed.tag = finish;
 	//     }
 	//
 	// Every anchor is checked; anything unexpected leaves the movie as it is.

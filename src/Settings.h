@@ -16,6 +16,11 @@ namespace SUII
 		std::vector<std::string> patchedMovies{ "inventorymenu.swf", "inventorymenu_lrg.swf", "containermenu.swf", "containermenu_lrg.swf",
 			"bartermenu.swf", "bartermenu_lrg.swf" };
 
+		// Small icons after item names ([NameIcons] in the rule files), at most this many per item. The
+		// rule files' icons are characters of IconSortingTags' fonts (its fonts_*.gfx must be installed).
+		bool          nameIcons{ true };
+		std::uint32_t maxNameIcons{ 4 };
+
 		static Settings& Get()
 		{
 			static Settings settings;

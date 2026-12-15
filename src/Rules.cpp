@@ -34,6 +34,58 @@ namespace SUII::Rules
 		std::vector<Tag>                                 g_tags;
 		std::vector<Pattern>                             g_patterns;  // tags, in file and line order
 		std::vector<Pattern>                             g_colors;    // colors, in file and line order
+
+		// A condition of a [Variants] or [NameIcons] rule.
+		struct Condition
+		{
+			enum class Kind
+			{
+				kQuest,     // quest
+				kDamage,    // damage:physical|energy|particle|em
+				kEffect,    // effect:<magic effect EditorID pattern>
+				kKeyword,   // keyword:<keyword EditorID pattern>
+				kEditorID,  // editorid:<pattern>
+				kName,      // name:<pattern>
+				kTag,       // tag:<pattern>
+				kType,      // type:<record types>
+			};
+			Kind                      kind{ Kind::kQuest };
+			bool                      negate{ false };
+			std::string               glob;  // lower case
+			std::vector<RE::FormType> types;
+		};
+
+		struct VariantRule
+		{
+			std::string            tagGlob;  // lower case
+			std::vector<Condition> conditions;
+			Variant                variant;
+		};
+
+		struct NameIconRule
+		{
+			std::vector<Condition>       conditions;
+			std::string                  character;  // UTF-8
+			std::optional<std::uint32_t> color;
+			std::string                  text;
+			std::string                  source;
+		};
+
+		std::vector<VariantRule>  g_variantRules;
+		std::vector<NameIconRule> g_nameIconRules;
+		bool                      g_wantsQuest{ false };
+
+		// What the conditions read about a base form, worked out once per form.
+		struct Facts
+		{
+			RE::FormType             type{ RE::FormType::kNONE };
+			std::string              editorID;  // lower case
+			std::string              name;      // lower case
+			std::vector<std::string> keywords;  // keyword EditorIDs, lower case
+			std::vector<std::string> effects;   // magic effect EditorIDs, lower case (aid items)
+		};
+		std::unordered_map<std::uint32_t, Facts> g_facts;
+		std::mutex                               g_factsLock;
 		std::unordered_map<std::uint32_t, const std::string*> g_matched;  // FormID -> pattern tag (nullptr: none)
 		std::unordered_map<std::uint32_t, std::optional<std::uint32_t>> g_colored;  // FormID -> color (nullopt: none)
 		std::vector<std::string>                         g_iconLibraries;
@@ -260,6 +312,242 @@ namespace SUII::Rules
 			return nullptr;
 		}
 
+		std::string Utf8(std::uint32_t a_code)
+		{
+			std::string out;
+			if (a_code < 0x80) {
+				out += static_cast<char>(a_code);
+			} else if (a_code < 0x800) {
+				out += static_cast<char>(0xC0 | (a_code >> 6));
+				out += static_cast<char>(0x80 | (a_code & 0x3F));
+			} else if (a_code < 0x10000) {
+				out += static_cast<char>(0xE0 | (a_code >> 12));
+				out += static_cast<char>(0x80 | ((a_code >> 6) & 0x3F));
+				out += static_cast<char>(0x80 | (a_code & 0x3F));
+			} else {
+				out += static_cast<char>(0xF0 | (a_code >> 18));
+				out += static_cast<char>(0x80 | ((a_code >> 12) & 0x3F));
+				out += static_cast<char>(0x80 | ((a_code >> 6) & 0x3F));
+				out += static_cast<char>(0x80 | (a_code & 0x3F));
+			}
+			return out;
+		}
+
+		// "a & !b & c" -> conditions; false (and a warning) if one can't be read.
+		bool ParseConditions(std::string_view a_text, std::vector<Condition>* a_out, const std::string& a_source)
+		{
+			using Kind = Condition::Kind;
+			for (auto part : Split(a_text, '&')) {
+				Condition c;
+				if (!part.empty() && part.front() == '!') {
+					c.negate = true;
+					part = Trim(std::string_view(part).substr(1));
+				}
+				const auto colon = part.find(':');
+				const auto kind = Lower(colon == std::string::npos ? part : part.substr(0, colon));
+				const auto arg = colon == std::string::npos ? std::string() : Trim(std::string_view(part).substr(colon + 1));
+				if (kind == "quest" && colon == std::string::npos) {
+					c.kind = Kind::kQuest;
+					g_wantsQuest = true;
+				} else if (kind == "damage") {
+					c.kind = Kind::kDamage;
+					c.glob = Lower(arg);
+					if (c.glob != "physical" && c.glob != "energy" && c.glob != "particle" && c.glob != "em") {
+						REX::WARN("{}: \"{}\": damage is physical, energy, particle or em", a_source, part);
+						return false;
+					}
+				} else if (kind == "effect" || kind == "keyword" || kind == "editorid" || kind == "name" || kind == "tag") {
+					c.kind = kind == "effect" ? Kind::kEffect : kind == "keyword" ? Kind::kKeyword : kind == "editorid" ? Kind::kEditorID :
+					         kind == "name"   ? Kind::kName :
+					                            Kind::kTag;
+					c.glob = Lower(arg);
+					if (c.glob.empty()) {
+						REX::WARN("{}: \"{}\" needs a pattern", a_source, part);
+						return false;
+					}
+				} else if (kind == "type") {
+					c.kind = Kind::kType;
+					std::string        word;
+					std::istringstream words(arg);
+					while (words >> word) {
+						const auto type = RE::StringToFormType(word);
+						if (type == RE::FormType::kNONE) {
+							REX::WARN("{}: \"{}\": {} is not a record type", a_source, part, word);
+							return false;
+						}
+						c.types.push_back(type);
+					}
+				} else {
+					REX::WARN("{}: \"{}\" is not a condition (quest, damage:, effect:, keyword:, editorid:, name:, tag:, type:)", a_source, part);
+					return false;
+				}
+				a_out->push_back(std::move(c));
+			}
+			return true;
+		}
+
+		// "tag + conditions = class [| fallback ...], RRGGBB" in [Variants].
+		void AddVariant(const std::string& a_key, const std::string& a_value, const std::string& a_source)
+		{
+			const auto plus = a_key.find('+');
+			VariantRule rule;
+			rule.tagGlob = Lower(Trim(std::string_view(a_key).substr(0, plus)));
+			if (rule.tagGlob.empty() ||
+				(plus != std::string::npos && !ParseConditions(std::string_view(a_key).substr(plus + 1), &rule.conditions, a_source))) {
+				REX::WARN("{}: \"{}\" is not tag + conditions", a_source, a_key);
+				return;
+			}
+			const auto parts = Split(a_value, ',');
+			for (const auto& cls : Split(parts[0], '|')) {
+				if (!cls.empty()) {
+					rule.variant.iconClasses.push_back(FullClass(cls));
+				}
+			}
+			if (parts.size() > 1 && !parts[1].empty()) {
+				rule.variant.color = ParseColor(parts[1]);
+				if (!rule.variant.color) {
+					REX::WARN("{}: \"{}\": {} is not a color (RRGGBB)", a_source, a_key, parts[1]);
+				}
+			}
+			if (rule.variant.iconClasses.empty() && !rule.variant.color) {
+				REX::WARN("{}: \"{} = {}\" changes neither the icon nor the color", a_source, a_key, a_value);
+				return;
+			}
+			rule.variant.id = "v" + std::to_string(g_variantRules.size() + 1);
+			rule.variant.text = a_key;
+			rule.variant.source = a_source;
+			REX::INFO("{}: variant {}: \"{}\" -> {}", a_source, rule.variant.id, a_key, a_value);
+			g_variantRules.push_back(std::move(rule));
+		}
+
+		// "conditions = character, RRGGBB" in [NameIcons]; the character as U+XXXX or itself.
+		void AddNameIcon(const std::string& a_key, const std::string& a_value, const std::string& a_source)
+		{
+			NameIconRule rule;
+			if (!ParseConditions(a_key, &rule.conditions, a_source) || rule.conditions.empty()) {
+				REX::WARN("{}: \"{}\" is not a list of conditions", a_source, a_key);
+				return;
+			}
+			const auto parts = Split(a_value, ',');
+			const auto& ch = parts[0];
+			std::string        token;
+			std::istringstream tokens(ch);
+			while (tokens >> token) {  // U+XXXX, or the characters themselves
+				if (token.size() > 2 && (token[0] == 'U' || token[0] == 'u') && token[1] == '+') {
+					const auto code = ParseHex(token.substr(2));
+					if (!code || *code == 0 || *code > 0x10FFFF) {
+						REX::WARN("{}: \"{}\": {} is not a character", a_source, a_key, token);
+						return;
+					}
+					rule.character += Utf8(*code);
+				} else if (token.find_first_of("<>&\"'") == std::string::npos) {
+					rule.character += token;
+				} else {
+					REX::WARN("{}: \"{}\": {} can't go in a name", a_source, a_key, token);
+					return;
+				}
+			}
+			if (rule.character.empty()) {
+				REX::WARN("{}: \"{} = {}\": no character", a_source, a_key, a_value);
+				return;
+			}
+			if (parts.size() > 1 && !parts[1].empty()) {
+				rule.color = ParseColor(parts[1]);
+			}
+			rule.text = a_key;
+			rule.source = a_source;
+			REX::INFO("{}: name icon {} for \"{}\"", a_source, ch, a_key);
+			g_nameIconRules.push_back(std::move(rule));
+		}
+
+		const Facts& FactsFor(std::uint32_t a_formID)
+		{
+			const std::scoped_lock lock(g_factsLock);
+			if (const auto it = g_facts.find(a_formID); it != g_facts.end()) {
+				return it->second;
+			}
+			Facts facts;
+			if (auto* form = RE::TESForm::LookupByID(a_formID)) {
+				facts.type = form->GetFormType();
+				facts.editorID = Lower(EditorID(a_formID));
+				facts.name = Lower(Name(a_formID));
+				if (auto* keywords = starfield_cast<RE::BGSKeywordForm*>(form)) {
+					for (auto* keyword : keywords->keywords) {
+						if (keyword) {
+							if (const char* id = keyword->GetFormEditorID(); id && *id) {
+								facts.keywords.push_back(Lower(id));
+							}
+						}
+					}
+				}
+				if (facts.type == RE::FormType::kALCH) {
+					auto*       item = static_cast<RE::AlchemyItem*>(form);
+					const auto& effects = item->listOfEffects;
+					if (effects.size() <= 64) {  // a sanity check on the layout
+						for (auto* effect : effects) {
+							auto* setting = effect ? effect->effectSetting : nullptr;
+							if (setting && setting->GetFormType() == RE::FormType::kMGEF) {
+								if (const char* id = setting->GetFormEditorID(); id && *id) {
+									facts.effects.push_back(Lower(id));
+								}
+							}
+						}
+					}
+				}
+			}
+			return g_facts.emplace(a_formID, std::move(facts)).first->second;
+		}
+
+		bool Meets(const Condition& a_condition, const Entry& a_entry, const Facts& a_facts)
+		{
+			using Kind = Condition::Kind;
+			const auto any = [&](const std::vector<std::string>& a_list) {
+				return std::ranges::any_of(a_list, [&](const std::string& a_text) { return GlobMatch(a_condition.glob, a_text); });
+			};
+			bool result = false;
+			switch (a_condition.kind) {
+			case Kind::kQuest:
+				result = a_entry.quest;
+				break;
+			case Kind::kDamage:
+				{
+					const auto d = a_entry.damage;
+					const bool energy = d & (kEnergy | kElectric);
+					const char* family = d & kEM                 ? "em" :
+					                     (d & kPhysical) && energy ? "particle" :
+					                     energy                   ? "energy" :
+					                     (d & kPhysical)          ? "physical" :
+					                                                "";
+					result = a_condition.glob == family;
+					break;
+				}
+			case Kind::kEffect:
+				result = any(a_facts.effects);
+				break;
+			case Kind::kKeyword:
+				result = any(a_facts.keywords);
+				break;
+			case Kind::kEditorID:
+				result = !a_facts.editorID.empty() && GlobMatch(a_condition.glob, a_facts.editorID);
+				break;
+			case Kind::kName:
+				result = !a_facts.name.empty() && GlobMatch(a_condition.glob, a_facts.name);
+				break;
+			case Kind::kTag:
+				result = GlobMatch(a_condition.glob, Lower(a_entry.tag));
+				break;
+			case Kind::kType:
+				result = std::ranges::find(a_condition.types, a_facts.type) != a_condition.types.end();
+				break;
+			}
+			return result != a_condition.negate;
+		}
+
+		bool MeetsAll(const std::vector<Condition>& a_conditions, const Entry& a_entry, const Facts& a_facts)
+		{
+			return std::ranges::all_of(a_conditions, [&](const Condition& a_c) { return Meets(a_c, a_entry, a_facts); });
+		}
+
 		void AddTag(const std::string& a_name, const std::string& a_value, const std::string& a_source)
 		{
 			const auto parts = Split(a_value, ',');
@@ -339,6 +627,10 @@ namespace SUII::Rules
 		g_items.clear();
 		g_patterns.clear();
 		g_colors.clear();
+		g_variantRules.clear();
+		g_nameIconRules.clear();
+		g_wantsQuest = false;
+		g_facts.clear();
 		g_matched.clear();
 		g_colored.clear();
 		g_iconLibraries.clear();
@@ -424,12 +716,17 @@ namespace SUII::Rules
 				AddPattern(line.key, line.value, line.section == "names", false, line.source);
 			} else if (line.section == "colors" || line.section == "namecolors") {
 				AddPattern(line.key, line.value, line.section == "namecolors", true, line.source);
+			} else if (line.section == "variants") {
+				AddVariant(line.key, line.value, line.source);
+			} else if (line.section == "nameicons") {
+				AddNameIcon(line.key, line.value, line.source);
 			} else if (line.section != "tags") {
-				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors] and [NameColors]", line.source, line.key);
+				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [Variants] and [NameIcons]",
+					line.source, line.key);
 			}
 		}
-		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns", files.size(), g_tags.size(), g_items.size(),
-			g_patterns.size(), g_colors.size());
+		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns, {} variants, {} name icons", files.size(),
+			g_tags.size(), g_items.size(), g_patterns.size(), g_colors.size(), g_variantRules.size(), g_nameIconRules.size());
 	}
 
 	const std::string* TagFor(std::uint32_t a_formID)
@@ -487,6 +784,52 @@ namespace SUII::Rules
 	}
 
 	std::size_t ColorCount() { return g_colors.size(); }
+
+	const Variant* VariantFor(const Entry& a_entry)
+	{
+		if (g_variantRules.empty() || a_entry.tag.empty()) {
+			return nullptr;
+		}
+		const auto  tag = Lower(a_entry.tag);
+		const auto* facts = static_cast<const Facts*>(nullptr);
+		for (const auto& rule : g_variantRules) {
+			if (!GlobMatch(rule.tagGlob, tag)) {
+				continue;
+			}
+			if (!facts) {
+				facts = &FactsFor(a_entry.formID);
+			}
+			if (MeetsAll(rule.conditions, a_entry, *facts)) {
+				return &rule.variant;
+			}
+		}
+		return nullptr;
+	}
+
+	std::string NameIcons(const Entry& a_entry, std::size_t a_max)
+	{
+		if (g_nameIconRules.empty() || a_max == 0) {
+			return {};
+		}
+		const auto&                     facts = FactsFor(a_entry.formID);
+		std::string                     html;
+		std::unordered_set<std::string> shown;
+		for (const auto& rule : g_nameIconRules) {
+			if (shown.size() >= a_max) {
+				break;
+			}
+			if (shown.contains(rule.character) || !MeetsAll(rule.conditions, a_entry, facts)) {
+				continue;
+			}
+			shown.insert(rule.character);
+			html += rule.color ? std::format("<font color='#{:06X}'>{}</font>", *rule.color, rule.character) : rule.character;
+		}
+		return html;
+	}
+
+	std::size_t VariantCount() { return g_variantRules.size(); }
+	std::size_t NameIconCount() { return g_nameIconRules.size(); }
+	bool        WantsQuestItems() { return g_wantsQuest; }
 
 	std::string EditorID(std::uint32_t a_formID)
 	{

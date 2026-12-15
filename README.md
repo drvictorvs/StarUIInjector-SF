@@ -10,7 +10,7 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106), [Address Library 
 
 ## Rule files
 
-Every `.ini` file in `Data\SFSE\Plugins\StarUIInjector` is read when the game has loaded its data, in name order. A rule file has up to six sections:
+Every `.ini` file in `Data\SFSE\Plugins\StarUIInjector` is read when the game has loaded its data, in name order. A rule file has up to eight sections:
 
 ```ini
 [Tags]
@@ -37,18 +37,35 @@ Backpack (*) = backpack
 [NameColors]
 ; name pattern = RRGGBB[, record types]
 UC * = 4C8DF0, ARMO
+
+[Variants]
+; tag + condition & condition ... = icon class [| fallback ...], RRGGBB
+pistol + damage:energy = StarUIInjector.PistolEnergy | Tags.Pistol, F06A50
+
+[NameIcons]
+; condition & condition ... = character(s), RRGGBB
+quest = U+F806, 3C8CF0
+effect:FortifyCarryWeight* = U+F489, E8B040
 ```
 
 - **Items:** the plugin's file name, `|`, and the item's FormID within that plugin in hex (as xEdit shows it, without the load-order prefix). Light and medium plugins work the same way. The tag can be one from `[Tags]` in any rule file, or one of StarUI's own (for example `rgas`, `slate`, `key`, `junk`). Items of plugins that aren't loaded are skipped.
 - **EditorIDs:** a pattern for the EditorID of the item's base form (the item, such as the ARMO record, not its parts): `*` stands for any run of characters, `?` for any one; case doesn't matter; the pattern must match the whole EditorID, so `*Glasses_*` matches EditorIDs that contain `Glasses_` anywhere. An item with an `[Items]` rule keeps it; otherwise the first `[EditorIDs]` or `[Names]` pattern that matches, in file and line order, gives the tag, so narrower patterns go first. After the tag, a pattern can name record types (`ARMO`, `WEAP`, `ALCH`, `MISC`, `BOOK`, `AMMO`, `KEYM` and so on, separated by spaces), and then only items of those types match it: `* Belt = belt, ARMO`. The probe log shows each item's EditorID.
 - **Names:** a pattern, written the same way, for the name of the item's base form, in the game's language (without the prefixes of modded items, such as "Calibrated").
 - **Colors** and **NameColors:** the color of the item's icon, by EditorID or name pattern, optionally only for some record types. The color goes with whatever tag the item ends up with, a rule's or StarUI's own, so `*Crimson* = DC2840, ARMO` turns a Crimson Fleet spacesuit's spacesuit icon crimson, and a Modular Outfit System top's shirt icon. The first `[Colors]` or `[NameColors]` pattern that matches, in file and line order, gives the color. StarUI keeps one color per tag, so the plugin gives such an item a copy of its tag in the new color (`shirt~DC2840`), which StarUI also shows as a group of its own in the sidebar. Colors need the parser patch (`bPatchStarUIParser`).
+- **Variants:** an icon and/or color of their own for the items with a tag (StarUI's or a rule's; `*` and `?` work here too) that meet every condition after the `+`. The first line an item meets wins. Like colors, a variant is a copy of the item's tag (`pistol~v2`), so it is also a group of its own in StarUI's sidebar. Needs the parser patch.
+- **NameIcons:** small icons after the item's name in StarUI's lists, for the items that meet every condition: one or more characters, written `U+XXXX` (or as themselves), and a color. Every line an item meets adds its icon (each icon once), in order, up to `iMaxNameIcons`. The plugin's own rule files use the icons of [IconSortingTags](https://www.nexusmods.com/starfield/mods/4187)' fonts (`U+F0E0` to `U+F89C`), so those fonts (its `Interface\fonts_*.gfx`) must be installed; other fonts show other characters, or none. The icons go in `entry._starUI_sName`, which StarUI's rows show (as HTML) instead of the name when it is set; the item card keeps the plain name. Needs the parser patch.
+- **Conditions** (for Variants and NameIcons), joined with `&`, each one negated with `!` in front:
+  - `quest`: a quest item the player carries (the game's own check, for each stack in the player's inventory);
+  - `damage:physical`, `damage:energy`, `damage:particle` (physical and energy) or `damage:em` (electromagnetic): a weapon's damage, from the menu's data for that weapon (with its mods);
+  - `effect:` an aid item's magic effect, by EditorID pattern (any of its effects);
+  - `keyword:` a keyword of the item's base form, by EditorID pattern;
+  - `editorid:`, `name:`, `tag:` patterns, and `type:` record types (`type:ALCH`).
 - **Tags:** an icon class, a color for the icon, and a number StarUI uses when sorting by tag. StarUI's icons are written `Tags.X`, `Cats.X`, `Icon.X` or `Rarity.X` (the list is below); classes from an icon library are written in full, such as `StarUIInjector.Pants`. Several classes separated by `|` are tried in turn, and the first one the menu has is used, so a tag can fall back to one of StarUI's icons when an icon library is missing. A tag with the name of one of StarUI's replaces it.
 - Comments start with `;`.
 
 StarUI's icon classes: `Cats.Aids`, `Cats.All`, `Cats.Ammo`, `Cats.Apparel`, `Cats.Helmets`, `Cats.Misc`, `Cats.NewItems`, `Cats.Notes`, `Cats.Packs`, `Cats.Resources`, `Cats.Spacesuits`, `Cats.Throwables`, `Cats.Weapons`, `Icon.Astronaut`, `Icon.Contraband`, `Icon.Safe`, `Icon.Ship`, `Icon.Stolen`, `Icon.Trader`, `Icon.TransferCargo`, `Rarity.Epic`, `Rarity.Legendary`, `Rarity.Rare`, `Tags.AtomsBond`, `Tags.Book`, `Tags.Cutter`, `Tags.GasCylinder`, `Tags.Ingot`, `Tags.Jewel`, `Tags.Keycard`, `Tags.Knife`, `Tags.Leaf`, `Tags.Magazine`, `Tags.MedFlask`, `Tags.MedPills2`, `Tags.Mine`, `Tags.Pistol`, `Tags.Plus`, `Tags.Rifle`, `Tags.Shotgun`, `Tags.Soup`, `Tags.Survey`, `Tags.Tablet`, `Tags.Trash`, `Tags.Treat`, `Tags.WrenchHammer`, `Tags.WrenchScrewdriver` (StarUI Inventory 2.5.2).
 
-The plugin's icon library (`Data\Interface\StarUIInjector\StarUIInjectorSF Icons.swf`) has these classes: `StarUIInjector.Pants`, `StarUIInjector.Shirt`, `StarUIInjector.Hat`, `StarUIInjector.Watch`, `StarUIInjector.Glasses`, `StarUIInjector.Boots`, `StarUIInjector.FuelCan`, `StarUIInjector.FuelCanEmpty`, `StarUIInjector.FuelCase`, `StarUIInjector.Flame`, `StarUIInjector.Snowflake`, `StarUIInjector.Hazard`, `StarUIInjector.ClaimBeacon`, `StarUIInjector.ShipRemote`, `StarUIInjector.Crew`, `StarUIInjector.RayGun`, `StarUIInjector.Sliders`, `StarUIInjector.AIChat`, `StarUIInjector.ChatLog`, `StarUIInjector.Parcel`, `StarUIInjector.Jetpack`, `StarUIInjector.Jacket`, `StarUIInjector.Necklace`, `StarUIInjector.Mask`, `StarUIInjector.Headphones`, `StarUIInjector.Belt`, `StarUIInjector.Gloves`, `StarUIInjector.Backpack`, `StarUIInjector.CyberArm`, `StarUIInjector.Blocked`.
+The plugin's icon library (`Data\Interface\StarUIInjector\StarUIInjectorSF Icons.swf`) has these classes: `StarUIInjector.Pants`, `StarUIInjector.Shirt`, `StarUIInjector.Hat`, `StarUIInjector.Watch`, `StarUIInjector.Glasses`, `StarUIInjector.Boots`, `StarUIInjector.FuelCan`, `StarUIInjector.FuelCanEmpty`, `StarUIInjector.FuelCase`, `StarUIInjector.Flame`, `StarUIInjector.Snowflake`, `StarUIInjector.Hazard`, `StarUIInjector.ClaimBeacon`, `StarUIInjector.ShipRemote`, `StarUIInjector.Crew`, `StarUIInjector.RayGun`, `StarUIInjector.Sliders`, `StarUIInjector.AIChat`, `StarUIInjector.ChatLog`, `StarUIInjector.Parcel`, `StarUIInjector.Jetpack`, `StarUIInjector.Jacket`, `StarUIInjector.Necklace`, `StarUIInjector.Mask`, `StarUIInjector.Headphones`, `StarUIInjector.Belt`, `StarUIInjector.Gloves`, `StarUIInjector.Backpack`, `StarUIInjector.CyberArm`, `StarUIInjector.Blocked`; for weapons, `StarUIInjector.X` with X one of `Pistol`, `Rifle`, `Shotgun` and `Heavy` followed by one of `Physical`, `Energy`, `Particle` and `EM` (the weapon with a cartridge, a bolt, an atom or a magnet); for chems, `StarUIInjector.DrugHealth`, `DrugCarry`, `DrugRanged`, `DrugMelee`, `DrugResist`, `DrugAccuracy`, `DrugOxygen`, `DrugSpeed`, `DrugStealth`, `DrugSlowTime`, `DrugSpeech`, `DrugMind` and `DrugAddiction`.
 
 The plugin comes with rule files for:
 
@@ -57,6 +74,9 @@ The plugin comes with rule files for:
 - Mojo - Immersive Jetpacks (its flight mode items and High Octane Fuel), Useful Brigs (its menu item) and Extremophile (its debug items);
 - `Apparel.ini`, an icon for each kind of garment, by name (`* Jacket`, `* Belt *`, `Backpack (*)`...) and by EditorID (Modular Outfit System's `*MOS_*_top*`, `*MOS_*__jacket*`, `*MOS_*_bottom*`, `*MOS_*_boots*`; `*Clothes*_Hat*`, `*Chronomark*`, `*Glasses_*`): hats, glasses, masks, headphones, necklaces, shirts, jackets (and vests, coats, ponchos, capes), gloves, cyberarms, watches, belts, pants, boots and backpacks, for Modular Outfit System, Eit Clothiers Plus, Crimson X, Starfield Backpacks, KZ Aggregation of Scraps and the game's own clothes;
 - `ColouredFlannels.ini`: Coloured Flannels and Berets, each in its own color;
+- `Weapons.ini`: StarUI's pistols, rifles, shotguns and heavy weapons with a badge for their damage (physical, energy, particle or EM), the energy ones in red, the particle ones in violet and the EM ones in cyan;
+- `Aid.ini`: an icon after the name of every aid item for each of its effects (health, carry weight, resistances, damage, accuracy, speed, stealth, slow time, persuasion and barter, companion affinity, research, XP, oxygen, boost pack, addiction, the five treatments), and an icon and color of their own for chems by what they do;
+- `QuestItems.ini`: a blue icon after the name of the quest items you carry;
 - `Factions.ini`, which colors apparel by faction, by EditorID and by name: the United Colonies blue, the Crimson Fleet (and pirates and corsairs) crimson, the Freestar Collective gold, and Ryujin, House Va'ruun, Ecliptic, the Trackers Alliance, the Starborn, Paradiso and mercenaries colors of their own.
 
 ## Icon libraries
@@ -72,6 +92,7 @@ To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log
 - `bEnabled`: 0 keeps the plugin from loading.
 - `bProbeLog`: the first time each list of the inventory, container and barter menus shows items in a game session, log every item in it: its FormID, plugin and FormID within it, EditorID, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per list.
 - `bDebugLog` (on by default while the plugin is being tested): log every item the plugin retags and every EditorID pattern match, whether StarUI kept the new tag, and how lists were refreshed.
+- `bNameIcons`: 0 turns the rule files' name icons off (for a game without IconSortingTags' fonts, say); `iMaxNameIcons` (4) is the most icons after one name.
 - `bPatchStarUIParser`: patch StarUI's menu movies in memory as the game loads them, so StarUI's own parser asks the plugin for each item's tag (see "How it works"). `sPatchedMovies` lists the movies by file name; the default is StarUI's six menus (inventory, container and barter, each also in `_lrg`).
 
 The log is `StarUIInjectorSF.log` in `Documents\My Games\Starfield\SFSE\Logs`.
@@ -80,7 +101,7 @@ The log is `StarUIInjectorSF.log` in `Documents\My Games\Starfield\SFSE\Logs`.
 
 ### StarUI's parser asks the plugin
 
-StarUI tags each entry of a list with its parser, `ItemParserFormId.parseItemEntries`, when the list gets its entries. With `bPatchStarUIParser`, the plugin patches that parser in memory as the game loads StarUI's menu movies: the game opens every movie through `BSScaleformFileOpener`, whose `OpenFileEx` reads the whole file into a Scaleform memory file, and the plugin, hooked in there, points that memory file at a patched copy of the movie (built once per session and kept in memory; nothing is written to disk). The patched parser, right after it creates an entry's `ParsedItem`, calls a function the plugin puts in StarUI's tag table (`tagsToClass.__starUIInjectorTag`) with the item's FormID; when the plugin answers with a tag, the parser skips its own guesses. So items with rules have their own tag from the moment StarUI sees them, and StarUI filters, sorts and draws them with it. Then, just before the parser looks up the definition of the entry's tag, whoever chose it, it calls a second function (`tagsToClass.__starUIInjectorColor`) with the FormID, the tag and the table; for an item a color rule names, the plugin answers with the tag's colored copy, which it adds to the table the first time (same icon class and sort, its own color).
+StarUI tags each entry of a list with its parser, `ItemParserFormId.parseItemEntries`, when the list gets its entries. With `bPatchStarUIParser`, the plugin patches that parser in memory as the game loads StarUI's menu movies: the game opens every movie through `BSScaleformFileOpener`, whose `OpenFileEx` reads the whole file into a Scaleform memory file, and the plugin, hooked in there, points that memory file at a patched copy of the movie (built once per session and kept in memory; nothing is written to disk). The patched parser, right after it creates an entry's `ParsedItem`, calls a function the plugin puts in StarUI's tag table (`tagsToClass.__starUIInjectorTag`) with the item's FormID; when the plugin answers with a tag, the parser skips its own guesses. So items with rules have their own tag from the moment StarUI sees them, and StarUI filters, sorts and draws them with it. Then, just before the parser looks up the definition of the entry's tag, whoever chose it, it calls a second function (`tagsToClass.__starUIInjectorFinish`) with the FormID, the tag, the table and the entry: the plugin adds the entry's name icons (`entry._starUI_sName`), and for an item a variant or color rule names it answers with the item's copy of its tag, which it adds to the table the first time (the same definition, with the variant's icon class and the color).
 
 The patch is a few instructions inserted at two places in that one method, found by the code around them; whatever StarUI version is installed is the one patched. If the parser doesn't look the way the patch expects (a StarUI update rewrote it), the movie is left as it is, the log says so, and the plugin falls back on the rest of this section. `tools/swfpatch` runs the same patch on files, for testing (`g++ -std=c++20 -Isrc tools/swfpatch/main.cpp src/SwfPatch.cpp -lz`).
 

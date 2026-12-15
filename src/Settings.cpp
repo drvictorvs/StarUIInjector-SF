@@ -74,6 +74,14 @@ namespace SUII
 				}
 			} else if (key == "bdebuglog") {
 				debugLog = ParseBool(value, debugLog);
+			} else if (key == "bnameicons") {
+				nameIcons = ParseBool(value, nameIcons);
+			} else if (key == "imaxnameicons") {
+				try {
+					maxNameIcons = static_cast<std::uint32_t>(std::stoul(value));
+				} catch (...) {
+					REX::WARN("iMaxNameIcons: \"{}\" is not a number", value);
+				}
 			} else if (key == "bpatchstaruiparser") {
 				patchStarUIParser = ParseBool(value, patchStarUIParser);
 			} else if (key == "spatchedmovies") {
