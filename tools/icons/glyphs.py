@@ -218,6 +218,58 @@ def boots():
     sole = rbox(28, 54, 61, 59.5, 2.5)
     return unary_union([upper.difference(cuff), heel, sole])
 
+# ------------------------------------------------------------------ AI Settled Systems
+def sparkle(cx, cy, r, waist=0.28):
+    """Four-pointed star."""
+    pts = []
+    for k in range(8):
+        a = math.radians(-90 + k * 45)
+        rr = r if k % 2 == 0 else r * waist
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    return Polygon(pts).buffer(0.8, quad_segs=R).buffer(-0.8, quad_segs=R)
+
+
+def bubble(x0, y0, x1, y1, r, tail):
+    """Speech bubble: a rounded box with a tail (three points, the middle one the tip)."""
+    return unary_union([rbox(x0, y0, x1, y1, r), Polygon(tail).buffer(1, quad_segs=R).buffer(-1, quad_segs=R)])
+
+
+def ai_chat():
+    b = bubble(3, 5, 61, 47, 12, [(13, 44), (9, 60), (29, 44)])
+    stars = unary_union([sparkle(29, 26, 15), sparkle(47, 15, 6.5)])
+    return b.difference(stars.buffer(0.6, quad_segs=R))
+
+
+def chat_log():
+    back = bubble(18, 3, 61, 33, 9, [(46, 31), (55, 42), (53, 31)])
+    front = bubble(3, 17, 47, 50, 10, [(11, 48), (8, 61), (25, 48)])
+    lines = unary_union([rbox(11, 26.5, 39, 30.5, 2), rbox(11, 35, 31, 39, 2)])
+    return unary_union([back.difference(front.buffer(3, quad_segs=R)), front.difference(lines)])
+
+
+def parcel():
+    top, right, bottom, left = (32, 4), (60, 18), (32, 32), (4, 18)
+    drop_ = 28
+    box_ = Polygon([top, right, (60, 18 + drop_), (32, 32 + drop_), (4, 18 + drop_), left]).buffer(1.5, quad_segs=R).buffer(-1.5, quad_segs=R)
+    edges = stroke([left, bottom, right], 2.6).union(stroke([bottom, (32, 32 + drop_)], 2.6))
+    # tape over the lid, down the front
+    tape = unary_union([Polygon([(15, 12.5), (21, 9.5), (49, 23.5), (43, 26.5)]),
+                        Polygon([(43, 26.5), (49, 23.5), (49, 37.5), (43, 40.5)])])
+    tape_edges = unary_union([stroke([(15, 12.5), (43, 26.5), (43, 40.5)], 1.6), stroke([(21, 9.5), (49, 23.5), (49, 37.5)], 1.6)])
+    return box_.difference(edges).difference(tape_edges).union(tape.difference(edges))
+
+
+# ------------------------------------------------------------------ jetpack
+def jetpack():
+    tanks = unary_union([rbox(6, 4, 24, 42, 9), rbox(40, 4, 58, 42, 9)])
+    plate = rbox(21, 10, 43, 38, 4)
+    pack = unary_union([tanks, plate]).difference(unary_union([box(23.2, 6, 24.8, 40), box(39.2, 6, 40.8, 40)]))
+    pack = pack.difference(rbox(27, 16, 37, 21, 1.5)).difference(rbox(27, 25, 37, 30, 1.5))
+    nozzles = unary_union([Polygon([(9, 42), (21, 42), (19, 48), (11, 48)]), Polygon([(43, 42), (55, 42), (53, 48), (45, 48)])])
+    flames = unary_union([affinity.rotate(drop(15, 51, 4.5), 180, origin=(15, 51)), affinity.rotate(drop(49, 51, 4.5), 180, origin=(49, 51))])
+    return unary_union([pack, nozzles, flames])
+
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -237,6 +289,10 @@ GLYPHS = {
     "Watch": watch,
     "Glasses": glasses,
     "Boots": boots,
+    "AIChat": ai_chat,
+    "ChatLog": chat_log,
+    "Parcel": parcel,
+    "Jetpack": jetpack,
 }
 
 

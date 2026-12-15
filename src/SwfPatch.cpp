@@ -6,6 +6,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include <zlib.h>
@@ -479,8 +480,10 @@ namespace SUII::SwfPatch
 			if (!method) {
 				return fail(Outcome::kNotStarUI, "no ItemParserFormId.parseItemEntries");
 			}
-			if (std::ranges::find(abc.strings, std::string_view{ kAskKey }) != abc.strings.end()) {
-				return fail(Outcome::kAlreadyPatched, "StarUI's parser already asks the plugin");
+			const auto has = [&](const char* a_key) { return std::ranges::find(abc.strings, std::string_view{ a_key }) != abc.strings.end(); };
+			if (has(kAskKey)) {
+				return fail(Outcome::kAlreadyPatched, has(kColorKey) ? "StarUI's parser already asks the plugin" :
+				                                                         "StarUI's parser already asks the plugin for tags, but not for colors");
 			}
 			const auto bodyIt = std::ranges::find_if(abc.bodies, [&](const Body& b) { return b.method == *method; });
 			if (bodyIt == abc.bodies.end()) {
@@ -493,32 +496,44 @@ namespace SUII::SwfPatch
 			const auto code = a_bytes.subspan(body.codeStart, body.codeEnd - body.codeStart);
 			const auto list = Decode(code);
 			const auto named = [&](const Ins& i, std::uint8_t op, std::string_view name) { return i.op == op && abc.Name(i.a) == name; };
+			const auto local = [](const Ins& i, std::uint8_t op, std::uint32_t n) { return i.op == op && i.a == n; };
 
 			// Anchor 1: findpropstrict ParsedItem; constructprop ParsedItem 0; coerce ParsedItem; setlocal 5
 			std::vector<std::size_t> first;
 			for (std::size_t k = 0; k + 4 < list.size(); ++k) {
 				if (named(list[k], Op::kFindPropStrict, "ParsedItem") && named(list[k + 1], Op::kConstructProp, "ParsedItem") &&
-					list[k + 1].b == 0 && named(list[k + 2], Op::kCoerce, "ParsedItem") && list[k + 3].op == Op::kSetLocal &&
-					list[k + 3].a == 5) {
+					list[k + 1].b == 0 && named(list[k + 2], Op::kCoerce, "ParsedItem") && local(list[k + 3], Op::kSetLocal, 5)) {
 					first.push_back(k + 4);
 				}
 			}
 			// Anchor 2: getlocal 5; getproperty tag; not; iffalse; getlocal 4; getproperty iFilterFlag; pushbyte 2
 			std::vector<std::size_t> check;
 			for (std::size_t k = 0; k + 7 <= list.size(); ++k) {
-				if (list[k].op == Op::kGetLocal && list[k].a == 5 && named(list[k + 1], Op::kGetProperty, "tag") && list[k + 2].op == Op::kNot &&
-					list[k + 3].op == Op::kIfFalse && list[k + 4].op == Op::kGetLocal && list[k + 4].a == 4 &&
+				if (local(list[k], Op::kGetLocal, 5) && named(list[k + 1], Op::kGetProperty, "tag") && list[k + 2].op == Op::kNot &&
+					list[k + 3].op == Op::kIfFalse && local(list[k + 4], Op::kGetLocal, 4) &&
 					named(list[k + 5], Op::kGetProperty, "iFilterFlag") && list[k + 6].op == Op::kPushByte && list[k + 6].a == 2) {
 					check.push_back(k);
 				}
 			}
-			if (first.size() != 1 || check.size() != 1) {
-				return fail(Outcome::kFailed, "the parser's anchors aren't there once each (" + std::to_string(first.size()) + ", " +
-				                                  std::to_string(check.size()) + ")");
+			// Anchor 3, the tag's definition: getlocal 5; getproperty tag; iffalse; getlocal 5; getlocal_3;
+			// getlocal 5; getproperty tag; getproperty [MultinameL]
+			std::vector<std::size_t> define;
+			for (std::size_t k = 0; k + 8 <= list.size(); ++k) {
+				if (local(list[k], Op::kGetLocal, 5) && named(list[k + 1], Op::kGetProperty, "tag") && list[k + 2].op == Op::kIfFalse &&
+					local(list[k + 3], Op::kGetLocal, 5) && list[k + 4].op == Op::kGetLocal3 && local(list[k + 5], Op::kGetLocal, 5) &&
+					named(list[k + 6], Op::kGetProperty, "tag") && list[k + 7].op == Op::kGetProperty &&
+					abc.multinames[list[k + 7].a].kind == 0x1B) {
+					define.push_back(k);
+				}
 			}
-			const auto P = list[first[0]].offset;  // StarUI's branches start here
-			const auto C = list[check[0]].offset;  // StarUI's check after its branches
-			if (C <= P) {
+			if (first.size() != 1 || check.size() != 1 || define.size() != 1) {
+				return fail(Outcome::kFailed, "the parser's anchors aren't there once each (" + std::to_string(first.size()) + ", " +
+				                                  std::to_string(check.size()) + ", " + std::to_string(define.size()) + ")");
+			}
+			const auto P = list[first[0]].offset;   // StarUI's branches start here
+			const auto C = list[check[0]].offset;   // StarUI's check after its branches
+			const auto T = list[define[0]].offset;  // where StarUI looks up the tag's definition
+			if (!(P < C && C < T)) {
 				return fail(Outcome::kFailed, "the parser's anchors are in an unexpected order");
 			}
 			const auto mnGetTag = list[check[0] + 1].a;
@@ -553,75 +568,143 @@ namespace SUII::SwfPatch
 				return fail(Outcome::kFailed, "empty constant pools");
 			}
 
-			// The new string and multiname go at the end of their pools.
-			const auto keyString = static_cast<std::uint32_t>(abc.strings.size());
-			const auto keyName = static_cast<std::uint32_t>(abc.multinames.size());
+			// The new strings and multinames go at the end of their pools.
+			const auto askString = static_cast<std::uint32_t>(abc.strings.size());
+			const auto colorString = askString + 1;
+			const auto askName = static_cast<std::uint32_t>(abc.multinames.size());
+			const auto colorName = askName + 1;
 			const auto nsset = abc.multinames[*mnId].nsset;
 
-			// The inserted code, at P. Branches to C and to the moved instruction at P get their
-			// offsets below; one branch stays inside the block.
-			std::vector<std::uint8_t> block;
-			auto                      op = [&](std::uint8_t a_op) { block.push_back(a_op); };
-			auto                      opU = [&](std::uint8_t a_op, std::uint32_t a_v) {
-                block.push_back(a_op);
-                PutU30(block, a_v);
+			// A block of inserted code. Its branches either stay inside it or go to StarUI's code;
+			// their offsets are filled in once everything has its place.
+			enum class To
+			{
+				kHere,      // an offset in this block
+				kTarget,    // where a branch to StarUI's instruction at this (old) offset lands now
+				kPosition,  // where StarUI's instruction at this (old) offset is now
 			};
-			std::vector<std::pair<std::size_t, int>> branches;  // (position of s24 in block, 0 = to kill, 1 = to C, 2 = to P)
-			auto                                     opJ = [&](std::uint8_t a_op, int a_to) {
-                block.push_back(a_op);
-                branches.emplace_back(block.size(), a_to);
-                block.insert(block.end(), { 0, 0, 0 });
+			struct Block
+			{
+				std::vector<std::uint8_t>                             code;
+				std::vector<std::tuple<std::size_t, To, std::size_t>> branches;  // (s24 position, kind, offset)
+
+				void op(std::uint8_t a_op) { code.push_back(a_op); }
+				void opU(std::uint8_t a_op, std::uint32_t a_v)
+				{
+					code.push_back(a_op);
+					PutU30(code, a_v);
+				}
+				std::size_t opJ(std::uint8_t a_op, To a_to, std::size_t a_offset = 0)
+				{
+					code.push_back(a_op);
+					branches.emplace_back(code.size(), a_to, a_offset);
+					code.insert(code.end(), { 0, 0, 0 });
+					return branches.size() - 1;
+				}
 			};
-			op(Op::kGetLocal3);                // tagsToClass
-			opU(Op::kGetProperty, keyName);    // ask
-			op(Op::kDup);
-			opU(Op::kSetLocal, 6);
-			op(Op::kConvertB);
-			opJ(Op::kIfFalse, 0);
-			opU(Op::kGetLocal, 5);             // parsed
-			opU(Op::kGetLocal, 6);             // parsed, ask
-			op(Op::kGetGlobalScope);           // parsed, ask, global
-			opU(Op::kGetLocal, 4);
-			opU(Op::kGetProperty, *mnId);      // parsed, ask, global, uFormID
-			opU(Op::kCall, 1);                 // parsed, tag
-			opU(Op::kSetProperty, *mnSetTag);
-			opU(Op::kKill, 6);
-			opU(Op::kGetLocal, 5);
-			opU(Op::kGetProperty, mnGetTag);
-			op(Op::kConvertB);
-			opJ(Op::kIfTrue, 1);
-			opJ(Op::kJump, 2);
-			const auto killAt = block.size();
-			opU(Op::kKill, 6);                 // no function
-			const auto L = block.size();
+
+			// At P:
+			//     var ask = tagsToClass[kAskKey];          // local 6, StarUI's temporary
+			//     if (ask) {
+			//         parsed.tag = ask(entry.uFormID);
+			//         if (parsed.tag) goto C;              // past StarUI's own branches
+			//     }
+			Block ask;
+			ask.op(Op::kGetLocal3);
+			ask.opU(Op::kGetProperty, askName);
+			ask.op(Op::kDup);
+			ask.opU(Op::kSetLocal, 6);
+			ask.op(Op::kConvertB);
+			const auto noAsk = ask.opJ(Op::kIfFalse, To::kHere);
+			ask.opU(Op::kGetLocal, 5);         // parsed
+			ask.opU(Op::kGetLocal, 6);         // parsed, ask
+			ask.op(Op::kGetGlobalScope);       // parsed, ask, global
+			ask.opU(Op::kGetLocal, 4);
+			ask.opU(Op::kGetProperty, *mnId);  // parsed, ask, global, uFormID
+			ask.opU(Op::kCall, 1);             // parsed, tag
+			ask.opU(Op::kSetProperty, *mnSetTag);
+			ask.opU(Op::kKill, 6);
+			ask.opU(Op::kGetLocal, 5);
+			ask.opU(Op::kGetProperty, mnGetTag);
+			ask.op(Op::kConvertB);
+			ask.opJ(Op::kIfTrue, To::kTarget, C);
+			ask.opJ(Op::kJump, To::kPosition, P);
+			std::get<2>(ask.branches[noAsk]) = ask.code.size();
+			ask.opU(Op::kKill, 6);             // no function
+
+			// At T, which every path to the tag's definition now goes through:
+			//     var color = tagsToClass[kColorKey];      // local 6 again
+			//     if (color) {
+			//         color = color(entry.uFormID, parsed.tag, tagsToClass);
+			//         if (color) parsed.tag = color;       // the tag in the item's color
+			//     }
+			Block color;
+			color.op(Op::kGetLocal3);
+			color.opU(Op::kGetProperty, colorName);
+			color.op(Op::kDup);
+			color.opU(Op::kSetLocal, 6);
+			color.op(Op::kConvertB);
+			const auto noColor = color.opJ(Op::kIfFalse, To::kHere);
+			color.opU(Op::kGetLocal, 6);           // color
+			color.op(Op::kGetGlobalScope);         // color, global
+			color.opU(Op::kGetLocal, 4);
+			color.opU(Op::kGetProperty, *mnId);    // color, global, uFormID
+			color.opU(Op::kGetLocal, 5);
+			color.opU(Op::kGetProperty, mnGetTag); // color, global, uFormID, tag
+			color.op(Op::kGetLocal3);              // color, global, uFormID, tag, tagsToClass
+			color.opU(Op::kCall, 3);               // answer
+			color.opU(Op::kSetLocal, 6);
+			color.opU(Op::kGetLocal, 6);
+			color.op(Op::kConvertB);
+			const auto noAnswer = color.opJ(Op::kIfFalse, To::kHere);
+			color.opU(Op::kGetLocal, 5);
+			color.opU(Op::kGetLocal, 6);
+			color.opU(Op::kSetProperty, *mnSetTag);
+			std::get<2>(color.branches[noColor]) = color.code.size();
+			std::get<2>(color.branches[noAnswer]) = color.code.size();
+			color.opU(Op::kKill, 6);
+
+			const auto L1 = static_cast<std::int64_t>(ask.code.size());
+			const auto L2 = static_cast<std::int64_t>(color.code.size());
+			const auto iP = static_cast<std::int64_t>(P);
+			const auto iT = static_cast<std::int64_t>(T);
+			// StarUI's instruction at an old offset, now (after the blocks inserted at or before it)...
+			const auto position = [&](std::int64_t o) { return o + (o >= iP ? L1 : 0) + (o >= iT ? L2 : 0); };
+			// ...and where a branch to it lands now: a branch to T runs the color block first.
+			const auto target = [&](std::int64_t o) { return o + (o >= iP ? L1 : 0) + (o > iT ? L2 : 0); };
 
 			std::vector<std::uint8_t> newCode;
-			newCode.reserve(code.size() + L);
+			newCode.reserve(code.size() + ask.code.size() + color.code.size());
 			newCode.insert(newCode.end(), code.begin(), code.begin() + static_cast<std::ptrdiff_t>(P));
-			newCode.insert(newCode.end(), block.begin(), block.end());
-			newCode.insert(newCode.end(), code.begin() + static_cast<std::ptrdiff_t>(P), code.end());
-			const auto moved = [&](std::int64_t a_old) { return a_old >= static_cast<std::int64_t>(P) ? a_old + static_cast<std::int64_t>(L) : a_old; };
-			for (const auto& [at, to] : branches) {
-				const auto from = static_cast<std::int64_t>(P + at + 3);  // the end of the branch instruction
-				const auto target = to == 0 ? static_cast<std::int64_t>(P + killAt) : to == 1 ? moved(C) : moved(P);
-				PutS24(newCode.data() + P + at, static_cast<std::int32_t>(target - from));
+			newCode.insert(newCode.end(), ask.code.begin(), ask.code.end());
+			newCode.insert(newCode.end(), code.begin() + static_cast<std::ptrdiff_t>(P), code.begin() + static_cast<std::ptrdiff_t>(T));
+			newCode.insert(newCode.end(), color.code.begin(), color.code.end());
+			newCode.insert(newCode.end(), code.begin() + static_cast<std::ptrdiff_t>(T), code.end());
+
+			for (const auto& [block, at] : { std::pair{ &ask, iP }, std::pair{ &color, iT + L1 } }) {
+				for (const auto& [s24, to, offset] : block->branches) {
+					const auto from = at + static_cast<std::int64_t>(s24) + 3;  // the end of the branch instruction
+					const auto o = static_cast<std::int64_t>(offset);
+					const auto dest = to == To::kHere ? at + o : to == To::kTarget ? target(o) : position(o);
+					PutS24(newCode.data() + at + static_cast<std::int64_t>(s24), static_cast<std::int32_t>(dest - from));
+				}
 			}
 			// StarUI's own branches, for the code that moved.
 			// Offsets count from the end of the instruction (from its start for lookupswitch), and every
 			// instruction keeps its size, so only where things sit changes.
 			for (const auto& i : list) {
-				const auto start = moved(static_cast<std::int64_t>(i.offset));
+				const auto start = position(static_cast<std::int64_t>(i.offset));
 				const auto base = i.op == Op::kLookupSwitch ? start : start + static_cast<std::int64_t>(i.length);
 				for (std::size_t k = 0; k < i.targets.size(); ++k) {
 					const auto at = start + static_cast<std::int64_t>(i.s24At[k] - i.offset);
-					PutS24(newCode.data() + at, static_cast<std::int32_t>(moved(i.targets[k]) - base));
+					PutS24(newCode.data() + at, static_cast<std::int32_t>(target(i.targets[k]) - base));
 				}
 			}
 
 			// The method body, rebuilt.
 			std::vector<std::uint8_t> newBody;
 			PutU30(newBody, body.method);
-			PutU30(newBody, std::max<std::uint32_t>(body.maxStack, 4) + 2);
+			PutU30(newBody, std::max<std::uint32_t>(body.maxStack, 5) + 1);
 			PutU30(newBody, body.localCount);
 			PutU30(newBody, body.initScope);
 			PutU30(newBody, body.maxScope);
@@ -631,24 +714,31 @@ namespace SUII::SwfPatch
 			Append(newBody, a_bytes.subspan(body.afterExceptions, body.end - body.afterExceptions));
 
 			// The ABC, rebuilt around the new pool entries and body.
+			const auto putString = [](std::vector<std::uint8_t>& a_out, const char* a_text) {
+				PutU30(a_out, static_cast<std::uint32_t>(std::strlen(a_text)));
+				Append(a_out, std::span(reinterpret_cast<const std::uint8_t*>(a_text), std::strlen(a_text)));
+			};
 			const auto                bytes = a_bytes;
 			std::vector<std::uint8_t> out;
-			out.reserve(bytes.size() + L + 64);
+			out.reserve(bytes.size() + newCode.size() - code.size() + 128);
 			Append(out, bytes.subspan(0, abc.stringCountAt));
-			PutU30(out, keyString + 1);
+			PutU30(out, colorString + 1);
 			Append(out, bytes.subspan(abc.stringEntriesAt, abc.stringsEnd - abc.stringEntriesAt));
-			PutU30(out, static_cast<std::uint32_t>(std::strlen(kAskKey)));
-			Append(out, std::span(reinterpret_cast<const std::uint8_t*>(kAskKey), std::strlen(kAskKey)));
+			putString(out, kAskKey);
+			putString(out, kColorKey);
 			Append(out, bytes.subspan(abc.stringsEnd, abc.multinameCountAt - abc.stringsEnd));
-			PutU30(out, keyName + 1);
+			PutU30(out, colorName + 1);
 			Append(out, bytes.subspan(abc.multinameEntriesAt, abc.multinamesEnd - abc.multinameEntriesAt));
-			out.push_back(0x09);  // Multiname: the key in uFormID's namespace set
-			PutU30(out, keyString);
-			PutU30(out, nsset);
+			for (const auto key : { askString, colorString }) {
+				out.push_back(0x09);  // Multiname: the key in uFormID's namespace set
+				PutU30(out, key);
+				PutU30(out, nsset);
+			}
 			Append(out, bytes.subspan(abc.multinamesEnd, body.start - abc.multinamesEnd));
 			Append(out, newBody);
 			Append(out, bytes.subspan(body.end));
-			return Patched{ std::move(out), "parseItemEntries: " + std::to_string(L) + " bytes inserted at offset " + std::to_string(P) };
+			return Patched{ std::move(out), "parseItemEntries: " + std::to_string(L1) + " bytes inserted at offset " + std::to_string(P) +
+			                                    ", " + std::to_string(L2) + " at " + std::to_string(T) };
 		}
 
 		// ------------------------------------------------------------------ the SWF

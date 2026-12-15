@@ -87,11 +87,11 @@ namespace SUII::MoviePatch
 				movie = std::make_unique<Movie>(Movie{ result.outcome, std::move(result.swf) });
 				switch (result.outcome) {
 				case SwfPatch::Outcome::kPatched:
-					REX::INFO("{}: StarUI's parser now asks the plugin for tags ({}; {} -> {} bytes, {:.1f} ms)", a_url, result.message, size,
+					REX::INFO("{}: StarUI's parser now asks the plugin for tags and colors ({}; {} -> {} bytes, {:.1f} ms)", a_url, result.message, size,
 						movie->patched.size(), ms);
 					break;
 				case SwfPatch::Outcome::kAlreadyPatched:
-					REX::INFO("{}: already patched on disk; left as it is", a_url);
+					REX::INFO("{}: already patched on disk ({}); left as it is", a_url, result.message);
 					break;
 				case SwfPatch::Outcome::kNotStarUI:
 					REX::INFO("{}: not one of StarUI's menus ({}); left as it is", a_url, result.message);

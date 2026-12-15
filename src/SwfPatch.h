@@ -10,8 +10,9 @@
 
 namespace SUII::SwfPatch
 {
-	// The key StarUI's patched parser reads in FormTags.tagsToClass: the plugin's function.
-	inline constexpr const char* kAskKey = "__starUIInjectorTag";
+	// The keys StarUI's patched parser reads in FormTags.tagsToClass: the plugin's functions.
+	inline constexpr const char* kAskKey = "__starUIInjectorTag";      // the item's tag
+	inline constexpr const char* kColorKey = "__starUIInjectorColor";  // the item's tag in its color
 
 	enum class Outcome
 	{
@@ -38,7 +39,15 @@ namespace SUII::SwfPatch
 	//     }
 	//
 	// where tagDef is StarUI's check after its branches, which with a tag set goes straight to
-	// `parsed.tagDef = tagsToClass[parsed.tag]`. Every anchor is checked; anything unexpected leaves
-	// the movie as it is.
+	// `parsed.tagDef = tagsToClass[parsed.tag]`. And just before that lookup, which every path now
+	// goes through:
+	//
+	//     var color = tagsToClass["__starUIInjectorColor"];  // local 6 again
+	//     if (color) {
+	//         color = color(entry.uFormID, parsed.tag, tagsToClass);
+	//         if (color) parsed.tag = color;
+	//     }
+	//
+	// Every anchor is checked; anything unexpected leaves the movie as it is.
 	Result PatchStarUIParser(std::span<const std::uint8_t> a_swf);
 }

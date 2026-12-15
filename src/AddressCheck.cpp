@@ -107,6 +107,10 @@ namespace SUII::Address
 				{ RE::ID::BSStringPool::GetEntry.id(), "BSStringPool::GetEntry" },
 				{ RE::ID::BSStringPool::Entry::Release.id(), "BSStringPool::Entry::Release" },
 				{ RE::ID::BSStringPool::BucketTable::GetSingleton.id(), "BSStringPool::BucketTable::GetSingleton" },
+				{ RE::ID::RTDynamicCast.id(), "RTDynamicCast" },
+				{ RE::RTTI::TESForm.id(), "TESForm's type information" },
+				{ RE::RTTI::TESFullName.id(), "TESFullName's type information" },
+				{ RE::ID::FORM_ENUM_STRING::FormEnumString.id(), "record type names" },
 			};
 			bool all = true;
 			for (const auto& need : needs) {

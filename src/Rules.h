@@ -14,11 +14,26 @@
 //   ; EditorID pattern = tag; * is any run of characters, ? any one; case doesn't matter
 //   MOS_*_bottom* = pants
 //
+//   [Names]
+//   ; name pattern = tag (the base item's name, in the game's language)
+//   Backpack (*) = backpack
+//
+//   [Colors]
+//   ; EditorID pattern = RRGGBB[, record types]: the item's icon in that color
+//   *Crimson* = DC2840, ARMO
+//
+//   [NameColors]
+//   ; name pattern = RRGGBB[, record types]
+//   UC * = 4C8DF0, ARMO
+//
 // StarUI's icons are written Tags.X, Cats.X, Icon.X or Rarity.X (StarUI's package, M8r.Starfield.Gfx,
 // goes in front); any other class is written in full, such as StarUIInjector.Pants from the plugin's
 // icon library. The first class that exists in the menu is used.
 //
-// An item's tag: its [Items] rule, else the first [EditorIDs] pattern its base form's EditorID matches.
+// An item's tag: its [Items] rule, else the first [EditorIDs] pattern its base form's EditorID matches,
+// else the first [Names] pattern its name matches. Its color: the first [Colors] pattern that matches,
+// else the first [NameColors] one; the color applies to whatever tag the item ends up with (a rule's
+// or StarUI's own), and needs StarUI's parser patched (bPatchStarUIParser).
 namespace SUII::Rules
 {
 	struct Tag
@@ -37,8 +52,16 @@ namespace SUII::Rules
 	// The tag for a base form, or nullptr. EditorID matches are worked out once per form and kept.
 	const std::string* TagFor(std::uint32_t a_formID);
 
+	// The color for a base form, if a [Colors] or [NameColors] rule names it. Worked out once per form.
+	std::optional<std::uint32_t> ColorFor(std::uint32_t a_formID);
+
 	// The form's EditorID, or "".
 	std::string EditorID(std::uint32_t a_formID);
+
+	// The form's name, or "".
+	std::string Name(std::uint32_t a_formID);
+
+	std::size_t ColorCount();
 
 	// The icon libraries to load into StarUI's menus: every .swf in Data/Interface/StarUIInjector,
 	// in name order (file names only).

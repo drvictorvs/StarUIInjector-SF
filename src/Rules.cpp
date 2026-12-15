@@ -27,9 +27,21 @@ namespace SUII::Rules
 			std::string source;
 		};
 
+		struct ColorRule
+		{
+			std::string                glob;  // lower case
+			std::uint32_t              color{};
+			std::vector<RE::FormType>  types;  // empty: any
+			bool                       byName{ false };
+			std::string                source;
+		};
+
 		std::vector<Tag>                                 g_tags;
-		std::vector<Pattern>                             g_patterns;
+		std::vector<Pattern>                             g_patterns;      // [EditorIDs]
+		std::vector<Pattern>                             g_namePatterns;  // [Names]
+		std::vector<ColorRule>                           g_colors;        // [Colors], then [NameColors]
 		std::unordered_map<std::uint32_t, const std::string*> g_matched;  // FormID -> pattern tag (nullptr: none)
+		std::unordered_map<std::uint32_t, std::optional<std::uint32_t>> g_colored;  // FormID -> color (nullopt: none)
 		std::vector<std::string>                         g_iconLibraries;
 		std::mutex                                       g_matchLock;  // TagFor runs from the menu tick and from StarUI's list hook
 		std::unordered_map<std::uint32_t, std::string>   g_items;    // runtime FormID -> tag
@@ -166,6 +178,48 @@ namespace SUII::Rules
 			return g == a_glob.size();
 		}
 
+		std::optional<std::uint32_t> ParseColor(std::string a_text)
+		{
+			a_text = Trim(a_text);
+			if (!a_text.empty() && a_text.front() == '#') {
+				a_text.erase(0, 1);
+			} else if (a_text.size() > 2 && a_text[0] == '0' && (a_text[1] == 'x' || a_text[1] == 'X')) {
+				a_text.erase(0, 2);
+			}
+			if (a_text.size() != 6) {
+				return std::nullopt;
+			}
+			const auto value = ParseHex(a_text);
+			return value ? std::optional(*value & 0xFFFFFF) : std::nullopt;
+		}
+
+		// "pattern = RRGGBB[, TYPE TYPE ...]" in [Colors] or [NameColors].
+		void AddColor(const std::string& a_key, const std::string& a_value, bool a_byName, const std::string& a_source)
+		{
+			const auto parts = Split(a_value, ',');
+			const auto color = ParseColor(parts[0]);
+			if (a_key.empty() || !color) {
+				REX::WARN("{}: \"{} = {}\" is not pattern = RRGGBB", a_source, a_key, a_value);
+				return;
+			}
+			ColorRule rule{ Lower(a_key), *color, {}, a_byName, a_source };
+			if (parts.size() > 1) {
+				std::string word;
+				std::istringstream words(parts[1]);
+				while (words >> word) {
+					const auto type = RE::StringToFormType(word);
+					if (type == RE::FormType::kNONE) {
+						REX::WARN("{}: \"{}\": {} is not a record type (such as ARMO or WEAP)", a_source, a_key, word);
+						continue;
+					}
+					rule.types.push_back(type);
+				}
+			}
+			REX::INFO("{}: {} matching \"{}\"{}{} -> color {:06X}", a_source, a_byName ? "Names" : "EditorIDs", a_key,
+				rule.types.empty() ? "" : ", ", rule.types.empty() ? "" : parts[1], rule.color);
+			g_colors.push_back(std::move(rule));
+		}
+
 		void AddTag(const std::string& a_name, const std::string& a_value, const std::string& a_source)
 		{
 			const auto parts = Split(a_value, ',');
@@ -182,12 +236,8 @@ namespace SUII::Rules
 				return;
 			}
 			if (parts.size() > 1 && !parts[1].empty()) {
-				auto color = parts[1];
-				if (!color.empty() && color.front() == '#') {
-					color.erase(0, 1);
-				}
-				if (const auto value = ParseHex(color); value) {
-					tag.color = *value & 0xFFFFFF;
+				if (const auto value = ParseColor(parts[1]); value) {
+					tag.color = *value;
 				} else {
 					REX::WARN("{}: tag \"{}\": \"{}\" is not a color (RRGGBB)", a_source, a_name, parts[1]);
 				}
@@ -248,7 +298,10 @@ namespace SUII::Rules
 		g_tags.clear();
 		g_items.clear();
 		g_patterns.clear();
+		g_namePatterns.clear();
+		g_colors.clear();
 		g_matched.clear();
+		g_colored.clear();
 		g_iconLibraries.clear();
 		g_plugins.clear();
 		g_full.clear();
@@ -328,18 +381,31 @@ namespace SUII::Rules
 		for (const auto& line : lines) {
 			if (line.section == "items") {
 				AddItem(line.key, line.value, line.source, missingPlugins);
-			} else if (line.section == "editorids") {
+			} else if (line.section == "editorids" || line.section == "names") {
+				const bool byName = line.section == "names";
 				if (line.key.empty() || line.value.empty()) {
-					REX::WARN("{}: \"{} = {}\" is not EditorID pattern = tag", line.source, line.key, line.value);
+					REX::WARN("{}: \"{} = {}\" is not {} pattern = tag", line.source, line.key, line.value, byName ? "name" : "EditorID");
 					continue;
 				}
-				g_patterns.push_back({ Lower(line.key), line.value, line.source });
-				REX::INFO("{}: EditorIDs matching \"{}\" -> \"{}\"", line.source, line.key, line.value);
-			} else if (line.section != "tags") {
-				REX::WARN("{}: \"{}\" is outside [Tags], [Items] and [EditorIDs]", line.source, line.key);
+				(byName ? g_namePatterns : g_patterns).push_back({ Lower(line.key), line.value, line.source });
+				REX::INFO("{}: {} matching \"{}\" -> \"{}\"", line.source, byName ? "Names" : "EditorIDs", line.key, line.value);
+			} else if (line.section != "tags" && line.section != "colors" && line.section != "namecolors") {
+				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors] and [NameColors]", line.source, line.key);
 			}
 		}
-		REX::INFO("Rules: {} files, {} tags, {} items, {} EditorID patterns", files.size(), g_tags.size(), g_items.size(), g_patterns.size());
+		// [Colors] before [NameColors], each in the files' order.
+		for (const auto& line : lines) {
+			if (line.section == "colors") {
+				AddColor(line.key, line.value, false, line.source);
+			}
+		}
+		for (const auto& line : lines) {
+			if (line.section == "namecolors") {
+				AddColor(line.key, line.value, true, line.source);
+			}
+		}
+		REX::INFO("Rules: {} files, {} tags, {} items, {} EditorID and {} name patterns, {} color rules", files.size(), g_tags.size(),
+			g_items.size(), g_patterns.size(), g_namePatterns.size(), g_colors.size());
 	}
 
 	const std::string* TagFor(std::uint32_t a_formID)
@@ -347,7 +413,7 @@ namespace SUII::Rules
 		if (const auto it = g_items.find(a_formID); it != g_items.end()) {
 			return &it->second;
 		}
-		if (g_patterns.empty()) {
+		if (g_patterns.empty() && g_namePatterns.empty()) {
 			return nullptr;
 		}
 		const std::scoped_lock lock(g_matchLock);
@@ -355,22 +421,79 @@ namespace SUII::Rules
 			return it->second;
 		}
 		const std::string* tag = nullptr;
-		const auto         editorID = EditorID(a_formID);
-		if (!editorID.empty()) {
-			for (const auto& pattern : g_patterns) {
-				if (GlobMatch(pattern.glob, editorID)) {
-					tag = &pattern.tag;
+		const auto         match = [&](const std::vector<Pattern>& a_patterns, const std::string& a_text, const char* a_what) {
+            if (a_text.empty()) {
+                return;
+            }
+            for (const auto& pattern : a_patterns) {
+                if (GlobMatch(pattern.glob, a_text)) {
+                    tag = &pattern.tag;
+                    if (Settings::Get().debugLog) {
+                        REX::INFO("{:08X} ({}, {} \"{}\") matches \"{}\" ({}) -> \"{}\"", a_formID, Describe(a_formID), a_what, a_text,
+                            pattern.glob, pattern.source, pattern.tag);
+                    }
+                    return;
+                }
+            }
+		};
+		match(g_patterns, EditorID(a_formID), "EditorID");
+		if (!tag && !g_namePatterns.empty()) {
+			match(g_namePatterns, Name(a_formID), "name");
+		}
+		g_matched.emplace(a_formID, tag);
+		return tag;
+	}
+
+	std::optional<std::uint32_t> ColorFor(std::uint32_t a_formID)
+	{
+		if (g_colors.empty()) {
+			return std::nullopt;
+		}
+		const std::scoped_lock lock(g_matchLock);
+		if (const auto it = g_colored.find(a_formID); it != g_colored.end()) {
+			return it->second;
+		}
+		std::optional<std::uint32_t> color;
+		const auto*                  form = RE::TESForm::LookupByID(a_formID);
+		if (form) {
+			const auto  type = form->GetFormType();
+			std::string editorID, name;
+			bool        haveEditorID = false, haveName = false;
+			for (const auto& rule : g_colors) {
+				if (!rule.types.empty() && std::ranges::find(rule.types, type) == rule.types.end()) {
+					continue;
+				}
+				if (rule.byName && !haveName) {
+					name = Name(a_formID);
+					haveName = true;
+				} else if (!rule.byName && !haveEditorID) {
+					editorID = EditorID(a_formID);
+					haveEditorID = true;
+				}
+				const auto& text = rule.byName ? name : editorID;
+				if (!text.empty() && GlobMatch(rule.glob, text)) {
+					color = rule.color;
 					if (Settings::Get().debugLog) {
-						REX::INFO("{:08X} ({}, {}) matches \"{}\" ({}) -> \"{}\"", a_formID, Describe(a_formID), editorID, pattern.glob,
-							pattern.source, pattern.tag);
+						REX::INFO("{:08X} ({}, {} \"{}\") matches \"{}\" ({}) -> color {:06X}", a_formID, Describe(a_formID),
+							rule.byName ? "name" : "EditorID", text, rule.glob, rule.source, rule.color);
 					}
 					break;
 				}
 			}
 		}
-		g_matched.emplace(a_formID, tag);
-		return tag;
+		g_colored.emplace(a_formID, color);
+		return color;
 	}
+
+	std::string Name(std::uint32_t a_formID)
+	{
+		auto* form = RE::TESForm::LookupByID(a_formID);
+		auto* full = form ? starfield_cast<RE::TESFullName*>(form) : nullptr;
+		const char* name = full ? full->GetFullName() : nullptr;
+		return name ? name : "";
+	}
+
+	std::size_t ColorCount() { return g_colors.size(); }
 
 	std::string EditorID(std::uint32_t a_formID)
 	{
@@ -381,7 +504,7 @@ namespace SUII::Rules
 
 	const std::vector<std::string>& IconLibraries() { return g_iconLibraries; }
 
-	std::size_t PatternCount() { return g_patterns.size(); }
+	std::size_t PatternCount() { return g_patterns.size() + g_namePatterns.size(); }
 
 	const std::vector<Tag>& Tags() { return g_tags; }
 

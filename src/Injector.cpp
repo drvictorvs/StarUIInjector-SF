@@ -1,6 +1,7 @@
 #include "Injector.h"
 
 #include "Rules.h"
+#include "SwfPatch.h"
 #include "Settings.h"
 
 namespace SUII::Injector
@@ -646,6 +647,59 @@ namespace SUII::Injector
 			}
 		}
 
+		// ------------------------------------------------------------------ colors
+		// StarUI keeps one color per tag (tagsToClass[tag].color), so an item in a color of its own gets
+		// a copy of its tag in that color, "shirt~4C8DF0": the same icon class and sort, added to the
+		// table the first time it's needed.
+		std::mutex                      g_variantLock;
+		std::unordered_set<std::string> g_variants;  // every colored tag handed out (StarUI is given pointers into it)
+
+		std::string Text(const Value& a_value)
+		{
+			if (a_value.IsString()) {
+				const char* s = a_value.GetString();
+				return s ? s : "";
+			}
+			return a_value.IsStringW() ? Narrow(a_value.GetStringW()) : std::string();
+		}
+
+		// The colored copy of a_base, in StarUI's table; nullptr for a tag the table doesn't define (or
+		// one that is already a copy).
+		const char* ColorVariant(Root* a_root, Value& a_table, const std::string& a_base, std::uint32_t a_color)
+		{
+			if (!a_root || a_base.empty() || a_base.find('~') != std::string::npos || !a_table.IsObject()) {
+				return nullptr;
+			}
+			const auto variant = std::format("{}~{:06X}", a_base, a_color);
+			Value      existing;
+			if (!a_table.GetMember(variant, &existing) || !existing.IsObject()) {
+				Value original;
+				if (!a_table.GetMember(a_base, &original) || !original.IsObject()) {
+					return nullptr;
+				}
+				Value def;
+				a_root->CreateObject(&def);
+				if (!def.IsObject()) {
+					return nullptr;
+				}
+				for (const char* key : { "cls", "filter", "sort" }) {
+					if (Value v; original.GetMember(key, &v) && !v.IsUndefined()) {
+						def.SetMember(key, v);
+					}
+				}
+				def.SetMember("color", Value(static_cast<std::int32_t>(a_color)));
+				if (!a_table.SetMember(variant, def)) {
+					return nullptr;
+				}
+				if (Settings::Get().debugLog) {
+					const auto* menu = MenuFor(nullptr, a_root);
+					REX::INFO("{}: tag \"{}\" added: \"{}\" in {:06X}", menu ? menu->name : "?", variant, a_base, a_color);
+				}
+			}
+			const std::scoped_lock lock(g_variantLock);
+			return g_variants.insert(variant).first->c_str();
+		}
+
 		struct TagCounts
 		{
 			std::uint32_t changed{ 0 };
@@ -653,8 +707,8 @@ namespace SUII::Injector
 			std::uint32_t unparsed{ 0 };
 		};
 
-		// Gives one entry its rule tag, if it has one and StarUI has parsed it.
-		void TagEntry(MenuState& a_menu, Value& a_entry, Value& a_table, TagCounts& a_counts)
+		// Gives one entry its rule tag and color, if it has either and StarUI has parsed it.
+		void TagEntry(MenuState& a_menu, Root* a_root, Value& a_entry, Value& a_table, TagCounts& a_counts)
 		{
 			if (!a_entry.IsObject()) {
 				return;
@@ -665,8 +719,9 @@ namespace SUII::Injector
 			if (!id) {
 				return;
 			}
-			const auto* want = Rules::TagFor(*id);
-			if (!want) {
+			const auto* rule = Rules::TagFor(*id);
+			const auto  color = Rules::ColorFor(*id);
+			if (!rule && !color) {
 				return;
 			}
 			++a_counts.matched;
@@ -679,7 +734,27 @@ namespace SUII::Injector
 			}
 			Value tag;
 			parsed.GetMember("tag", &tag);
-			if (Str(tag) == *want) {
+			const auto current = Text(tag);
+			std::string wanted = rule ? *rule : current;
+			if (color) {
+				if (const char* colored = ColorVariant(a_root, a_table, wanted, *color)) {
+					wanted = colored;
+				}
+			}
+			if (wanted.empty() || current == wanted) {
+				return;
+			}
+			const std::string* want = nullptr;
+			if (wanted.find('~') != std::string::npos) {
+				const std::scoped_lock lock(g_variantLock);
+				const auto             it = g_variants.find(wanted);
+				if (it == g_variants.end()) {
+					return;
+				}
+				want = &*it;
+			} else if (rule) {
+				want = rule;
+			} else {
 				return;
 			}
 			Value def;
@@ -708,7 +783,7 @@ namespace SUII::Injector
 		// with a tag back it skips its own branches. The plugin puts a native function there that
 		// answers with the item's rule tag (nothing for items without one). An unpatched StarUI never
 		// reads the key.
-		constexpr auto kParserKey = "__starUIInjectorTag";
+		constexpr auto kParserKey = SwfPatch::kAskKey;
 
 		void ParserAsks(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
 		{
@@ -742,6 +817,44 @@ namespace SUII::Injector
 			return function;
 		}
 
+		// The patched parser also calls tagsToClass[kColorKey](entry.uFormID, parsed.tag, tagsToClass)
+		// just before it looks up the tag's definition, for every entry. StarUI's colors are per tag, so
+		// for an item a color rule names the plugin answers with a copy of the item's tag in that color,
+		// "shirt~4C8DF0" (same icon and sort, its own color), which it adds to the table the first time;
+		// for any other item it answers nothing and the parser keeps the tag.
+		constexpr auto kColorKey = SwfPatch::kColorKey;
+
+		void ParserAsksColor(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
+		{
+			if (!a_params.ret || a_params.argCount < 3 || !a_params.args) {
+				return;
+			}
+			const auto id = UInt(a_params.args[0]);
+			if (!id) {
+				return;
+			}
+			const auto color = Rules::ColorFor(*id);
+			if (!color) {
+				return;
+			}
+			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			if (const char* variant = ColorVariant(root, a_params.args[2], Text(a_params.args[1]), *color)) {
+				*a_params.ret = Value(variant);
+			}
+		}
+
+		class ColorFunction : public RE::Scaleform::GFx::FunctionHandler
+		{
+		public:
+			void Call(const Params& a_params) override { ParserAsksColor(a_params); }
+		};
+
+		ColorFunction* ColorHandler()
+		{
+			static auto* function = new ColorFunction();  // never released, like ParserHandler's
+			return function;
+		}
+
 		void AnswerParser(Root* a_root, MenuState& a_menu, Value& a_table)
 		{
 			Value function;
@@ -750,6 +863,14 @@ namespace SUII::Injector
 				REX::WARN("{}: could not put the plugin's function in StarUI's tag table", a_menu.name);
 			} else if (Settings::Get().debugLog) {
 				REX::INFO("{}: the plugin answers StarUI's parser (if StarUI is patched to ask)", a_menu.name);
+			}
+			if (Rules::ColorCount() == 0) {
+				return;
+			}
+			Value colors;
+			a_root->CreateFunction(&colors, ColorHandler(), nullptr);
+			if (!a_table.SetMember(kColorKey, colors)) {
+				REX::WARN("{}: could not put the plugin's color function in StarUI's tag table", a_menu.name);
 			}
 		}
 
@@ -809,7 +930,7 @@ namespace SUII::Injector
 							break;
 						}
 						++seen;
-						TagEntry(a_menu, entry, table, counts);
+						TagEntry(a_menu, a_root, entry, table, counts);
 					}
 				}
 			}
@@ -821,7 +942,7 @@ namespace SUII::Injector
 					const Value index(static_cast<std::int32_t>(i));
 					Value       entry;
 					if (a_list.Invoke("GetDataForEntry", &entry, &index, 1)) {
-						TagEntry(a_menu, entry, table, counts);
+						TagEntry(a_menu, a_root, entry, table, counts);
 					}
 				}
 			}
@@ -948,7 +1069,7 @@ namespace SUII::Injector
 		// Sets the rule tags on the entries of one list. a_getTable gives StarUI's tag table (fetched
 		// only when a pass is needed). Returns how many entries changed.
 		template <class GetTable>
-		std::uint32_t Retag(MenuState& a_menu, Value& a_list, GetTable&& a_getTable, ListRef& a_ref, Clock::time_point a_now)
+		std::uint32_t Retag(MenuState& a_menu, Root* a_root, Value& a_list, GetTable&& a_getTable, ListRef& a_ref, Clock::time_point a_now)
 		{
 			Value countValue;
 			if (!a_list.GetMember("entryCount", &countValue)) {
@@ -1001,7 +1122,7 @@ namespace SUII::Injector
 
 			TagCounts counts;
 			for (auto& entry : entries) {
-				TagEntry(a_menu, entry, *table, counts);
+				TagEntry(a_menu, a_root, entry, *table, counts);
 			}
 			const auto changed = counts.changed, unparsed = counts.unparsed, matched = counts.matched;
 			// StarUI tags new entries right away: with some not tagged yet, look again next frame for a
@@ -1126,7 +1247,7 @@ namespace SUII::Injector
 					continue;
 				}
 				anyList = true;
-				Retag(a_menu, list, getTable, ref, now);
+				Retag(a_menu, root, list, getTable, ref, now);
 			}
 			if (anyList && !a_menu.subscribed) {
 				Subscribe(root, a_menu);
