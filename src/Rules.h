@@ -11,12 +11,12 @@
 //   rbt_RealFuel_RE.esm|909 = fuel
 //
 //   [EditorIDs]
-//   ; EditorID pattern = tag; * is any run of characters, ? any one; case doesn't matter
+//   ; EditorID pattern = tag[, record types]; * is any run of characters, ? any one; case doesn't matter
 //   MOS_*_bottom* = pants
 //
 //   [Names]
-//   ; name pattern = tag (the base item's name, in the game's language)
-//   Backpack (*) = backpack
+//   ; name pattern = tag[, record types] (the base item's name, in the game's language)
+//   * Jacket = jacket, ARMO
 //
 //   [Colors]
 //   ; EditorID pattern = RRGGBB[, record types]: the item's icon in that color
@@ -30,10 +30,10 @@
 // goes in front); any other class is written in full, such as StarUIInjector.Pants from the plugin's
 // icon library. The first class that exists in the menu is used.
 //
-// An item's tag: its [Items] rule, else the first [EditorIDs] pattern its base form's EditorID matches,
-// else the first [Names] pattern its name matches. Its color: the first [Colors] pattern that matches,
-// else the first [NameColors] one; the color applies to whatever tag the item ends up with (a rule's
-// or StarUI's own), and needs StarUI's parser patched (bPatchStarUIParser).
+// An item's tag: its [Items] rule, else the first [EditorIDs] or [Names] pattern it matches, in file
+// and line order. Its color: the first [Colors] or [NameColors] pattern it matches, in file and line
+// order; the color applies to whatever tag the item ends up with (a rule's or StarUI's own), and needs
+// StarUI's parser patched (bPatchStarUIParser).
 namespace SUII::Rules
 {
 	struct Tag

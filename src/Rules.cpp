@@ -20,26 +20,20 @@ namespace SUII::Rules
 			std::uint32_t index{ 0 };
 		};
 
+		// A pattern rule: [EditorIDs] and [Names] give a tag, [Colors] and [NameColors] a color.
 		struct Pattern
 		{
-			std::string glob;  // lower case
-			std::string tag;
-			std::string source;
-		};
-
-		struct ColorRule
-		{
-			std::string                glob;  // lower case
-			std::uint32_t              color{};
-			std::vector<RE::FormType>  types;  // empty: any
-			bool                       byName{ false };
-			std::string                source;
+			std::string               glob;  // lower case
+			bool                      byName{ false };
+			std::vector<RE::FormType> types;  // empty: any
+			std::string               tag;
+			std::uint32_t             color{};
+			std::string               source;
 		};
 
 		std::vector<Tag>                                 g_tags;
-		std::vector<Pattern>                             g_patterns;      // [EditorIDs]
-		std::vector<Pattern>                             g_namePatterns;  // [Names]
-		std::vector<ColorRule>                           g_colors;        // [Colors], then [NameColors]
+		std::vector<Pattern>                             g_patterns;  // tags, in file and line order
+		std::vector<Pattern>                             g_colors;    // colors, in file and line order
 		std::unordered_map<std::uint32_t, const std::string*> g_matched;  // FormID -> pattern tag (nullptr: none)
 		std::unordered_map<std::uint32_t, std::optional<std::uint32_t>> g_colored;  // FormID -> color (nullopt: none)
 		std::vector<std::string>                         g_iconLibraries;
@@ -193,18 +187,29 @@ namespace SUII::Rules
 			return value ? std::optional(*value & 0xFFFFFF) : std::nullopt;
 		}
 
-		// "pattern = RRGGBB[, TYPE TYPE ...]" in [Colors] or [NameColors].
-		void AddColor(const std::string& a_key, const std::string& a_value, bool a_byName, const std::string& a_source)
+		// "pattern = tag[, TYPE TYPE ...]" in [EditorIDs] or [Names], "pattern = RRGGBB[, TYPE ...]" in
+		// [Colors] or [NameColors].
+		void AddPattern(const std::string& a_key, const std::string& a_value, bool a_byName, bool a_color, const std::string& a_source)
 		{
 			const auto parts = Split(a_value, ',');
-			const auto color = ParseColor(parts[0]);
-			if (a_key.empty() || !color) {
-				REX::WARN("{}: \"{} = {}\" is not pattern = RRGGBB", a_source, a_key, a_value);
-				return;
+			Pattern    rule{ Lower(a_key), a_byName, {}, {}, 0, a_source };
+			const char* what = a_byName ? "name" : "EditorID";
+			if (a_color) {
+				const auto color = ParseColor(parts[0]);
+				if (a_key.empty() || !color) {
+					REX::WARN("{}: \"{} = {}\" is not {} pattern = RRGGBB", a_source, a_key, a_value, what);
+					return;
+				}
+				rule.color = *color;
+			} else {
+				if (a_key.empty() || parts[0].empty()) {
+					REX::WARN("{}: \"{} = {}\" is not {} pattern = tag", a_source, a_key, a_value, what);
+					return;
+				}
+				rule.tag = parts[0];
 			}
-			ColorRule rule{ Lower(a_key), *color, {}, a_byName, a_source };
 			if (parts.size() > 1) {
-				std::string word;
+				std::string        word;
 				std::istringstream words(parts[1]);
 				while (words >> word) {
 					const auto type = RE::StringToFormType(word);
@@ -215,9 +220,44 @@ namespace SUII::Rules
 					rule.types.push_back(type);
 				}
 			}
-			REX::INFO("{}: {} matching \"{}\"{}{} -> color {:06X}", a_source, a_byName ? "Names" : "EditorIDs", a_key,
-				rule.types.empty() ? "" : ", ", rule.types.empty() ? "" : parts[1], rule.color);
-			g_colors.push_back(std::move(rule));
+			const std::string types = rule.types.empty() ? std::string() : " (" + parts[1] + ")";
+			if (a_color) {
+				REX::INFO("{}: {}s matching \"{}\"{} -> color {:06X}", a_source, what, a_key, types, rule.color);
+				g_colors.push_back(std::move(rule));
+			} else {
+				REX::INFO("{}: {}s matching \"{}\"{} -> \"{}\"", a_source, what, a_key, types, rule.tag);
+				g_patterns.push_back(std::move(rule));
+			}
+		}
+
+		// The first rule a form matches; its EditorID and name are looked up only if a rule needs them.
+		const Pattern* FirstMatch(const std::vector<Pattern>& a_rules, std::uint32_t a_formID, std::string* a_matched)
+		{
+			const auto* form = RE::TESForm::LookupByID(a_formID);
+			if (!form) {
+				return nullptr;
+			}
+			const auto  type = form->GetFormType();
+			std::string editorID, name;
+			bool        haveEditorID = false, haveName = false;
+			for (const auto& rule : a_rules) {
+				if (!rule.types.empty() && std::ranges::find(rule.types, type) == rule.types.end()) {
+					continue;
+				}
+				if (rule.byName && !haveName) {
+					name = Name(a_formID);
+					haveName = true;
+				} else if (!rule.byName && !haveEditorID) {
+					editorID = EditorID(a_formID);
+					haveEditorID = true;
+				}
+				const auto& text = rule.byName ? name : editorID;
+				if (!text.empty() && GlobMatch(rule.glob, text)) {
+					*a_matched = text;
+					return &rule;
+				}
+			}
+			return nullptr;
 		}
 
 		void AddTag(const std::string& a_name, const std::string& a_value, const std::string& a_source)
@@ -298,7 +338,6 @@ namespace SUII::Rules
 		g_tags.clear();
 		g_items.clear();
 		g_patterns.clear();
-		g_namePatterns.clear();
 		g_colors.clear();
 		g_matched.clear();
 		g_colored.clear();
@@ -382,30 +421,15 @@ namespace SUII::Rules
 			if (line.section == "items") {
 				AddItem(line.key, line.value, line.source, missingPlugins);
 			} else if (line.section == "editorids" || line.section == "names") {
-				const bool byName = line.section == "names";
-				if (line.key.empty() || line.value.empty()) {
-					REX::WARN("{}: \"{} = {}\" is not {} pattern = tag", line.source, line.key, line.value, byName ? "name" : "EditorID");
-					continue;
-				}
-				(byName ? g_namePatterns : g_patterns).push_back({ Lower(line.key), line.value, line.source });
-				REX::INFO("{}: {} matching \"{}\" -> \"{}\"", line.source, byName ? "Names" : "EditorIDs", line.key, line.value);
-			} else if (line.section != "tags" && line.section != "colors" && line.section != "namecolors") {
+				AddPattern(line.key, line.value, line.section == "names", false, line.source);
+			} else if (line.section == "colors" || line.section == "namecolors") {
+				AddPattern(line.key, line.value, line.section == "namecolors", true, line.source);
+			} else if (line.section != "tags") {
 				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors] and [NameColors]", line.source, line.key);
 			}
 		}
-		// [Colors] before [NameColors], each in the files' order.
-		for (const auto& line : lines) {
-			if (line.section == "colors") {
-				AddColor(line.key, line.value, false, line.source);
-			}
-		}
-		for (const auto& line : lines) {
-			if (line.section == "namecolors") {
-				AddColor(line.key, line.value, true, line.source);
-			}
-		}
-		REX::INFO("Rules: {} files, {} tags, {} items, {} EditorID and {} name patterns, {} color rules", files.size(), g_tags.size(),
-			g_items.size(), g_patterns.size(), g_namePatterns.size(), g_colors.size());
+		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns", files.size(), g_tags.size(), g_items.size(),
+			g_patterns.size(), g_colors.size());
 	}
 
 	const std::string* TagFor(std::uint32_t a_formID)
@@ -413,32 +437,19 @@ namespace SUII::Rules
 		if (const auto it = g_items.find(a_formID); it != g_items.end()) {
 			return &it->second;
 		}
-		if (g_patterns.empty() && g_namePatterns.empty()) {
+		if (g_patterns.empty()) {
 			return nullptr;
 		}
 		const std::scoped_lock lock(g_matchLock);
 		if (const auto it = g_matched.find(a_formID); it != g_matched.end()) {
 			return it->second;
 		}
-		const std::string* tag = nullptr;
-		const auto         match = [&](const std::vector<Pattern>& a_patterns, const std::string& a_text, const char* a_what) {
-            if (a_text.empty()) {
-                return;
-            }
-            for (const auto& pattern : a_patterns) {
-                if (GlobMatch(pattern.glob, a_text)) {
-                    tag = &pattern.tag;
-                    if (Settings::Get().debugLog) {
-                        REX::INFO("{:08X} ({}, {} \"{}\") matches \"{}\" ({}) -> \"{}\"", a_formID, Describe(a_formID), a_what, a_text,
-                            pattern.glob, pattern.source, pattern.tag);
-                    }
-                    return;
-                }
-            }
-		};
-		match(g_patterns, EditorID(a_formID), "EditorID");
-		if (!tag && !g_namePatterns.empty()) {
-			match(g_namePatterns, Name(a_formID), "name");
+		std::string        text;
+		const auto*        rule = FirstMatch(g_patterns, a_formID, &text);
+		const std::string* tag = rule ? &rule->tag : nullptr;
+		if (rule && Settings::Get().debugLog) {
+			REX::INFO("{:08X} ({}, {} \"{}\") matches \"{}\" ({}) -> \"{}\"", a_formID, Describe(a_formID), rule->byName ? "name" : "EditorID",
+				text, rule->glob, rule->source, rule->tag);
 		}
 		g_matched.emplace(a_formID, tag);
 		return tag;
@@ -453,32 +464,14 @@ namespace SUII::Rules
 		if (const auto it = g_colored.find(a_formID); it != g_colored.end()) {
 			return it->second;
 		}
+		std::string                  text;
+		const auto*                  rule = FirstMatch(g_colors, a_formID, &text);
 		std::optional<std::uint32_t> color;
-		const auto*                  form = RE::TESForm::LookupByID(a_formID);
-		if (form) {
-			const auto  type = form->GetFormType();
-			std::string editorID, name;
-			bool        haveEditorID = false, haveName = false;
-			for (const auto& rule : g_colors) {
-				if (!rule.types.empty() && std::ranges::find(rule.types, type) == rule.types.end()) {
-					continue;
-				}
-				if (rule.byName && !haveName) {
-					name = Name(a_formID);
-					haveName = true;
-				} else if (!rule.byName && !haveEditorID) {
-					editorID = EditorID(a_formID);
-					haveEditorID = true;
-				}
-				const auto& text = rule.byName ? name : editorID;
-				if (!text.empty() && GlobMatch(rule.glob, text)) {
-					color = rule.color;
-					if (Settings::Get().debugLog) {
-						REX::INFO("{:08X} ({}, {} \"{}\") matches \"{}\" ({}) -> color {:06X}", a_formID, Describe(a_formID),
-							rule.byName ? "name" : "EditorID", text, rule.glob, rule.source, rule.color);
-					}
-					break;
-				}
+		if (rule) {
+			color = rule->color;
+			if (Settings::Get().debugLog) {
+				REX::INFO("{:08X} ({}, {} \"{}\") matches \"{}\" ({}) -> color {:06X}", a_formID, Describe(a_formID),
+					rule->byName ? "name" : "EditorID", text, rule->glob, rule->source, rule->color);
 			}
 		}
 		g_colored.emplace(a_formID, color);
@@ -504,7 +497,7 @@ namespace SUII::Rules
 
 	const std::vector<std::string>& IconLibraries() { return g_iconLibraries; }
 
-	std::size_t PatternCount() { return g_patterns.size() + g_namePatterns.size(); }
+	std::size_t PatternCount() { return g_patterns.size(); }
 
 	const std::vector<Tag>& Tags() { return g_tags; }
 

@@ -270,6 +270,97 @@ def jetpack():
     return unary_union([pack, nozzles, flames])
 
 
+# ------------------------------------------------------------------ more apparel
+def jacket():
+    outline = [(22, 4), (8, 10), (3, 24), (2, 57), (12, 59), (14, 30), (15, 60), (49, 60), (50, 30), (52, 59), (62, 57), (61, 24), (56, 10), (42, 4)]
+    body = Polygon(outline).buffer(1.5, quad_segs=R).buffer(-1.5, quad_segs=R)
+    neck = Polygon([(24, 2), (40, 2), (32, 26)])                       # V neck down to the closure
+    opening = box(31, 24, 33, 61)                                       # the open front
+    lapels = unary_union([stroke([(22, 5), (29, 25)], 2.2), stroke([(42, 5), (35, 25)], 2.2)])
+    arms = unary_union([stroke([(14, 30), (13.5, 58)], 1.8), stroke([(50, 30), (50.5, 58)], 1.8)])
+    pockets = unary_union([rbox(19, 44, 27, 46.5, 1), rbox(37, 44, 45, 46.5, 1)])
+    return body.difference(unary_union([neck, opening, lapels, arms, pockets]))
+
+
+def necklace():
+    chain = stroke([(9 + 46 * i / 32, 5 + 34 * math.sin(math.pi * i / 32)) for i in range(33)], 3.6)
+    clasp = rbox(28, 38, 36, 44, 2)
+    gem = affinity.rotate(rbox(23, 44, 41, 62, 3), 45, origin=(32, 53))
+    gem = affinity.scale(gem, 0.78, 1.0, origin=(32, 53))
+    facet = Polygon([(32, 46), (38, 53), (32, 60), (26, 53)]).exterior.buffer(0.9)
+    return unary_union([chain.difference(rbox(27, 36, 37, 46, 2).buffer(1.6)), clasp, gem.difference(facet)])
+
+
+def mask():
+    face = unary_union([affinity.scale(circ(32, 27, 1), 24, 24), Polygon([(10, 30), (54, 30), (44, 52), (20, 52)])]).buffer(2, quad_segs=R).buffer(-2, quad_segs=R)
+    eyes = unary_union([affinity.rotate(affinity.scale(circ(21, 24, 1), 7.5, 6), -12, origin=(21, 24)),
+                        affinity.rotate(affinity.scale(circ(43, 24, 1), 7.5, 6), 12, origin=(43, 24))])
+    snout = rbox(22, 40, 42, 63, 6)
+    filt = circ(32, 53, 5.5)
+    straps = unary_union([stroke([(9, 22), (2, 18)], 4), stroke([(55, 22), (62, 18)], 4)])
+    head = unary_union([face, straps]).difference(eyes).difference(snout.buffer(2.2, quad_segs=R))
+    return unary_union([head, snout.difference(filt.exterior.buffer(1.1)).difference(rbox(30, 51, 34, 55, 1))])
+
+
+def headphones():
+    band = stroke(arc_pts(32, 36, 25, 180, 360, 32), 5.5, cap="flat")
+    cups = unary_union([rbox(4, 32, 18, 60, 5), rbox(46, 32, 60, 60, 5)])
+    pads = unary_union([rbox(17, 36, 21, 56, 1.5), rbox(43, 36, 47, 56, 1.5)])
+    return unary_union([band, cups, pads])
+
+
+def belt():
+    strap = rbox(1, 25, 63, 39, 3)
+    frame = rbox(20, 17, 44, 47, 5)
+    hole = rbox(25, 22, 39, 42, 2.5)
+    prong = rbox(30, 30, 46, 34, 1.5)
+    holes = unary_union([circ(x, 32, 2) for x in (51, 57)])
+    shape = strap.difference(frame.buffer(1.6)).difference(holes)
+    return unary_union([shape, frame.difference(hole), prong])
+
+
+def gloves():
+    palm = rbox(14, 28, 46, 52, 7)
+    fingers = unary_union([rbox(x, top, x + 7, 34, 3.5) for x, top in ((14.5, 10), (22.5, 5), (30.5, 6), (38.5, 12))])
+    thumb = affinity.rotate(rbox(44, 24, 52, 44, 4), -35, origin=(46, 42))
+    cuff = rbox(13, 50, 45, 62, 2)
+    gaps = unary_union([box(x - 0.7, 8, x + 0.7, 30) for x in (22, 30, 38)])
+    hand = unary_union([palm, fingers, thumb]).difference(gaps)
+    return unary_union([hand.difference(cuff.buffer(1.8)), cuff])
+
+
+def backpack():
+    body = rbox(12, 12, 52, 62, 9)
+    handle = rbox(24, 3, 40, 16, 5).difference(rbox(28, 7, 36, 16, 2))
+    pocket = rbox(18, 36, 46, 56, 5)
+    flap = stroke([(18, 42), (46, 42)], 2.2, cap="flat")
+    straps = unary_union([rbox(17, 12, 21, 34, 1.5), rbox(43, 12, 47, 34, 1.5)])
+    bag = unary_union([body, handle]).difference(pocket.exterior.buffer(1.1)).difference(flap)
+    return bag.difference(straps.exterior.buffer(0.9) if hasattr(straps, "exterior") else unary_union([g.exterior.buffer(0.9) for g in straps.geoms]))
+
+
+def cyber_arm():
+    forearm = rbox(20, 36, 44, 63, 5)
+    plates = unary_union([box(18, y, 46, y + 2) for y in (44, 52)])
+    wrist = circ(32, 33, 9)
+    socket = circ(32, 33, 4)
+    def finger(x0, y0, x1, y1, x2, y2):
+        seg = unary_union([stroke([(x0, y0), (x1, y1)], 6.5), stroke([(x1, y1), (x2, y2)], 5.5)])
+        knuckle = circ(x1, y1, 1.6)
+        return seg.difference(knuckle)
+    fingers = unary_union([finger(25, 28, 16, 16, 15, 6), finger(32, 25, 32, 12, 32, 2), finger(39, 28, 48, 16, 49, 6)])
+    thumb = finger(41, 36, 52, 32, 60, 24)
+    hand = unary_union([fingers, thumb]).difference(wrist.buffer(1.8))
+    return unary_union([forearm.difference(plates).difference(wrist.buffer(1.8)), wrist.difference(socket), hand])
+
+
+# ------------------------------------------------------------------ status
+def blocked():
+    ring = circ(32, 32, 29).difference(circ(32, 32, 21.5))
+    bar = affinity.rotate(rbox(6, 28.25, 58, 35.75, 1.5), -45, origin=(32, 32))
+    return unary_union([ring, bar.intersection(circ(32, 32, 26))])
+
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -293,6 +384,15 @@ GLYPHS = {
     "ChatLog": chat_log,
     "Parcel": parcel,
     "Jetpack": jetpack,
+    "Jacket": jacket,
+    "Necklace": necklace,
+    "Mask": mask,
+    "Headphones": headphones,
+    "Belt": belt,
+    "Gloves": gloves,
+    "Backpack": backpack,
+    "CyberArm": cyber_arm,
+    "Blocked": blocked,
 }
 
 
