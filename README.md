@@ -51,12 +51,21 @@ To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log
 - `bEnabled`: 0 keeps the plugin from loading.
 - `bProbeLog`: the first time each list of the inventory, container and barter menus shows items in a game session, log every item in it: its FormID, plugin and FormID within it, EditorID, name, StarUI's tag and the rule's tag. `iProbeLimit` caps the items logged per list.
 - `bDebugLog` (on by default while the plugin is being tested): log every item the plugin retags and every EditorID pattern match, whether StarUI kept the new tag, and how lists were refreshed.
+- `bPatchStarUIParser`: patch StarUI's menu movies in memory as the game loads them, so StarUI's own parser asks the plugin for each item's tag (see "How it works"). `sPatchedMovies` lists the movies by file name; the default is StarUI's six menus (inventory, container and barter, each also in `_lrg`).
 
 The log is `StarUIInjectorSF.log` in `Documents\My Games\Starfield\SFSE\Logs`.
 
 ## How it works
 
-StarUI tags each entry of a list once, when the list gets its entries (`entry._starUIParsed`, with the tag and the tag's definition), and each row draws its icon from that tag. When one of the three menus is open, the plugin finds StarUI's tag table (`M8r.Starfield.Model.FormTags.tagsToClass`), loads its icon libraries (see above), and adds the rule files' tags to the table, each with the first of its classes the menu has.
+### StarUI's parser asks the plugin
+
+StarUI tags each entry of a list with its parser, `ItemParserFormId.parseItemEntries`, when the list gets its entries. With `bPatchStarUIParser`, the plugin patches that parser in memory as the game loads StarUI's menu movies: the game opens every movie through `BSScaleformFileOpener`, whose `OpenFileEx` reads the whole file into a Scaleform memory file, and the plugin, hooked in there, points that memory file at a patched copy of the movie (built once per session and kept in memory; nothing is written to disk). The patched parser, right after it creates an entry's `ParsedItem`, calls a function the plugin puts in StarUI's tag table (`tagsToClass.__starUIInjectorTag`) with the item's FormID; when the plugin answers with a tag, the parser skips its own guesses. So items with rules have their own tag from the moment StarUI sees them, and StarUI filters, sorts and draws them with it.
+
+The patch is a few instructions inserted at one place in that one method, found by the code around it; whatever StarUI version is installed is the one patched. If the parser doesn't look the way the patch expects (a StarUI update rewrote it), the movie is left as it is, the log says so, and the plugin falls back on the rest of this section. `tools/swfpatch` runs the same patch on files, for testing (`g++ -std=c++20 -Isrc tools/swfpatch/main.cpp src/SwfPatch.cpp -lz`).
+
+### Tags after StarUI's
+
+Without the patch, StarUI tags each entry of a list once, when the list gets its entries (`entry._starUIParsed`, with the tag and the tag's definition), and each row draws its icon from that tag. When one of the three menus is open, the plugin finds StarUI's tag table (`M8r.Starfield.Model.FormTags.tagsToClass`), loads its icon libraries (see above), and adds the rule files' tags to the table, each with the first of its classes the menu has.
 
 It then finds the menu's lists (the game's `BSScrollingContainer` with StarUI's hook object, `mod`) and follows the menu's item data: a menu gets its items through `Shared.AS3.Data.BSUIDataManager.Subscribe(name, handler)` (`PlayerInventoryData` in the inventory, `ContainerInventoryData` and the like in the container and barter menus), and on each update its handler hands the list the new entries, StarUI tags them and the list draws. The plugin subscribes a native function to the same data after the menu has; its function runs right after the menu's, in the same dispatch, before the frame is shown. It sets the rule tags on every item in the menu's data (`PlayerInventoryData.aItems` and the like) and has the list update itself through its public `UpdateContainerRect`, which rebuilds StarUI's subcategory sidebar and redraws the rows, so StarUI's own icons for those items never reach the screen.
 

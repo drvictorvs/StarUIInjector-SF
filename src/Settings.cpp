@@ -74,6 +74,17 @@ namespace SUII
 				}
 			} else if (key == "bdebuglog") {
 				debugLog = ParseBool(value, debugLog);
+			} else if (key == "bpatchstaruiparser") {
+				patchStarUIParser = ParseBool(value, patchStarUIParser);
+			} else if (key == "spatchedmovies") {
+				patchedMovies.clear();
+				for (std::size_t start = 0; start <= value.size();) {
+					const auto comma = std::min(value.find(',', start), value.size());
+					if (auto name = Lower(Trim(std::string_view(value).substr(start, comma - start))); !name.empty()) {
+						patchedMovies.push_back(std::move(name));
+					}
+					start = comma + 1;
+				}
 			}
 		}
 	}

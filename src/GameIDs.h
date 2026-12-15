@@ -17,4 +17,12 @@ namespace SUII::GameID
 	inline constexpr REL::ID  AdvanceMenus{ 130455 };
 	inline constexpr CallSite kAdvanceMenusA{ REL::ID(99438), 0x228, "menu update A" };
 	inline constexpr CallSite kAdvanceMenusB{ REL::ID(99438), 0x2A1, "menu update B" };
+
+	// Scaleform file loading (MoviePatch.h). BSScaleformFileOpener's OpenFile (vtable slot 1) calls
+	// OpenFileEx (slot 3), which reads the whole file and returns a ScaleformFile::MemoryFile.
+	inline constexpr REL::ID     FileOpenerVTable{ 475669 };           // .?AVBSScaleformFileOpener@@
+	inline constexpr std::size_t kOpenFileExSlot = 3;
+	inline constexpr REL::ID     FileOpener_OpenFileEx{ 130812 };
+	inline constexpr REL::ID     BethesdaMemoryFileVTable{ 475667 };   // .?AVMemoryFile@ScaleformFile@@
+	inline constexpr REL::ID     ScaleformMemoryFileVTable{ 304105 };  // .?AVMemoryFile@Scaleform@@
 }

@@ -1,5 +1,6 @@
 #include "AddressCheck.h"
 #include "MenuTick.h"
+#include "MoviePatch.h"
 #include "Rules.h"
 #include "Settings.h"
 
@@ -45,6 +46,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 		return true;
 	}
 	g_active = true;
+	SUII::MoviePatch::Install();
 
 	const auto* messaging = SFSE::GetMessagingInterface();
 	if (!messaging || !messaging->RegisterListener(OnMessage)) {

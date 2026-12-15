@@ -2,7 +2,7 @@
 set_xmakever("3.0.0")
 
 set_project("StarUIInjectorSF")
-set_version("0.6.1")
+set_version("0.7.0")
 set_license("GPL-3.0")
 
 set_arch("x64")
@@ -16,6 +16,9 @@ set_defaultmode("releasedbg")  -- optimized, with a .pdb for crash loggers such 
 -- CommonLibSF (OSF's fork) is expected next to this project, in ../commonlibsf, see README: "Build".
 includes("../commonlibsf")
 
+-- zlib, to unpack and repack StarUI's movies (src/SwfPatch.cpp).
+add_requires("zlib")
+
 target("StarUIInjectorSF", function()
     add_rules("commonlibsf.plugin", {
         name = "StarUIInjectorSF",
@@ -23,6 +26,7 @@ target("StarUIInjectorSF", function()
         description = "Rule files that give items their own icons in StarUI Inventory"
     })
 
+    add_packages("zlib")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h")
     add_includedirs("src")
