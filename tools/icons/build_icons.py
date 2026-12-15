@@ -7,6 +7,8 @@ one white shape, extending StarUI's M8r.Starfield.Gfx.IconBaseAdapt as StarUI's 
 do. The plugin loads the library into the application domain of StarUI's icon library, where that
 base class lives, so StarUI's FormTags.getIconByTag can build these icons like its own.
 """
+import json
+import os
 import struct
 import sys
 import zlib
@@ -145,78 +147,192 @@ def define_sprite(sprite_id, shape_id):
 
 
 # ------------------------------------------------------------------ ABC
-def build_abc(class_names):
-    strings, namespaces, multinames = [None], [None], [None]
+class Abc:
+    """A small ABC (ActionScript 3 bytecode) writer: constant pools, classes, scripts, method bodies."""
 
-    def s(x):
-        if x not in strings:
-            strings.append(x)
-        return strings.index(x)
+    def __init__(self):
+        self.strings, self.namespaces, self.multinames = [None], [None], [None]
+        self.ints, self.doubles = [None], [None]
+        self.methods, self.bodies, self.instances, self.classes, self.scripts = [], [], [], [], []
 
-    def ns(kind, name):
-        k = (kind, s(name))
-        if k not in namespaces:
-            namespaces.append(k)
-        return namespaces.index(k)
+    def s(self, x):
+        if x not in self.strings:
+            self.strings.append(x)
+        return self.strings.index(x)
 
-    def qname(package, name):
-        k = (ns(0x16, package), s(name))
-        if k not in multinames:
-            multinames.append(k)
-        return multinames.index(k)
+    def ns(self, kind, name):
+        k = (kind, self.s(name))
+        if k not in self.namespaces:
+            self.namespaces.append(k)
+        return self.namespaces.index(k)
 
-    chain = [qname(p, n) for p, n in BASE_CHAIN]
-    base = chain[-1]
-    depth = len(chain)
-    methods, bodies, instances, classes, scripts = 0, [], [], [], []
-    for index, name in enumerate(class_names):
-        cls = qname(PACKAGE, name)
-        protected = ns(0x18, f"{PACKAGE}:{name}")
-        iinit, cinit, sinit = methods, methods + 1, methods + 2
-        methods += 3
-        instances.append(u30(cls) + u30(base) + bytes([0x09]) + u30(protected) + u30(0) + u30(iinit) + u30(0))
-        classes.append(u30(cinit) + u30(0))
+    def qname(self, package, name):
+        k = (self.ns(0x16, package), self.s(name))
+        if k not in self.multinames:
+            self.multinames.append(k)
+        return self.multinames.index(k)
+
+    def public(self, name):
+        return self.qname("", name)
+
+    def int_(self, v):
+        if v not in self.ints:
+            self.ints.append(v)
+        return self.ints.index(v)
+
+    def double(self, v):
+        v = float(v)
+        if v not in self.doubles:
+            self.doubles.append(v)
+        return self.doubles.index(v)
+
+    def method(self, params=(), returns=0):
+        self.methods.append(u30(len(params)) + u30(returns) + b"".join(u30(p) for p in params) + u30(0) + bytes([0]))
+        return len(self.methods) - 1
+
+    def body(self, method, max_stack, locals_, scope, code):
+        """scope: the class's scope depth (as the existing icons use: init +1, max +2)."""
+        self.bodies.append(u30(method) + u30(max_stack) + u30(locals_) + u30(scope[0]) + u30(scope[1]) + u30(len(code)) + bytes(code)
+                           + u30(0) + u30(0))
+
+    def add_class(self, package, name, chain, iinit_code, iinit_stack=1, iinit_locals=1, traits=b"", trait_count=0):
+        """chain: the base classes as qnames, Object first, the direct base last. Returns the class's qname."""
+        cls = self.qname(package, name)
+        depth = len(chain)
+        index = len(self.instances)
+        protected = self.ns(0x18, f"{package}:{name}")
+        iinit, cinit, sinit = self.method(), self.method(), self.method()
+        self.instances.append(u30(cls) + u30(chain[-1]) + bytes([0x09]) + u30(protected) + u30(0) + u30(iinit)
+                              + u30(trait_count) + traits)
+        self.classes.append(u30(cinit) + u30(0))
         # Script: the base classes as the class's scope chain, then newclass (as Flash's compiler does).
         code = bytearray([0xD0, 0x30, 0x5D]) + u30(cls)
         for m in chain:
             code += bytes([0x60]) + u30(m) + bytes([0x30])
-        code += bytes([0x60]) + u30(base) + bytes([0x58]) + u30(index)
+        code += bytes([0x60]) + u30(chain[-1]) + bytes([0x58]) + u30(index)
         code += bytes([0x1D]) * depth
         code += bytes([0x68]) + u30(cls) + bytes([0x47])
-        scripts.append(u30(sinit) + u30(1) + u30(cls) + bytes([0x04]) + u30(1) + u30(index))
-        bodies.append((iinit, 1, 1, depth + 3, depth + 4, bytes([0xD0, 0x30, 0xD0, 0x49, 0x00, 0x47])))
-        bodies.append((cinit, 1, 1, depth + 2, depth + 3, bytes([0xD0, 0x30, 0x47])))
-        bodies.append((sinit, 2, 1, 1, depth + 2, bytes(code)))
+        self.scripts.append(u30(sinit) + u30(1) + u30(cls) + bytes([0x04]) + u30(1) + u30(index))
+        self.body(iinit, iinit_stack, iinit_locals, (depth + 3, depth + 4), iinit_code)
+        self.body(cinit, 1, 1, (depth + 2, depth + 3), bytes([0xD0, 0x30, 0x47]))
+        self.body(sinit, 2, 1, (1, depth + 2), code)
+        return cls
 
-    out = bytearray(struct.pack("<HH", 16, 46))
-    out += u30(0) + u30(0) + u30(0)  # int, uint and double pools
-    out += u30(len(strings))
-    for x in strings[1:]:
-        b = x.encode("utf8")
-        out += u30(len(b)) + b
-    out += u30(len(namespaces))
-    for kind, name in namespaces[1:]:
-        out += bytes([kind]) + u30(name)
-    out += u30(0)  # namespace sets
-    out += u30(len(multinames))
-    for n, name in multinames[1:]:
-        out += bytes([0x07]) + u30(n) + u30(name)
-    out += u30(methods)
-    for _ in range(methods):
-        out += u30(0) + u30(0) + u30(0) + bytes([0])
-    out += u30(0)  # metadata
-    out += u30(len(instances))
-    for x in instances:
-        out += x
-    for x in classes:
-        out += x
-    out += u30(len(scripts))
-    for x in scripts:
-        out += x
-    out += u30(len(bodies))
-    for method, max_stack, locals_, init_scope, max_scope, code in bodies:
-        out += u30(method) + u30(max_stack) + u30(locals_) + u30(init_scope) + u30(max_scope) + u30(len(code)) + code + u30(0) + u30(0)
-    return bytes(out)
+    def bytes(self):
+        out = bytearray(struct.pack("<HH", 16, 46))
+        out += u30(len(self.ints)) if len(self.ints) > 1 else u30(0)
+        for v in self.ints[1:]:
+            out += u30(v & 0xFFFFFFFF) if v >= 0 else u30(v & 0xFFFFFFFF)
+        out += u30(0)  # uint pool
+        out += u30(len(self.doubles)) if len(self.doubles) > 1 else u30(0)
+        for v in self.doubles[1:]:
+            out += struct.pack("<d", v)
+        out += u30(len(self.strings))
+        for x in self.strings[1:]:
+            b = x.encode("utf8")
+            out += u30(len(b)) + b
+        out += u30(len(self.namespaces))
+        for kind, name in self.namespaces[1:]:
+            out += bytes([kind]) + u30(name)
+        out += u30(0)  # namespace sets
+        out += u30(len(self.multinames))
+        for n, name in self.multinames[1:]:
+            out += bytes([0x07]) + u30(n) + u30(name)
+        out += u30(len(self.methods))
+        for m in self.methods:
+            out += m
+        out += u30(0)  # metadata
+        out += u30(len(self.instances))
+        for x in self.instances:
+            out += x
+        for x in self.classes:
+            out += x
+        out += u30(len(self.scripts))
+        for x in self.scripts:
+            out += x
+        out += u30(len(self.bodies))
+        for x in self.bodies:
+            out += x
+        return bytes(out)
+
+
+# IconSortingTags' icons, drawn by a text field in its fonts. The field's font size and the 2-pixel
+# gutter above and left of a text field's text leave room for the icons that reach above the font's
+# ascent; the field is then scaled and placed so the icon's ink is centered in the 64-unit grid.
+IST_FONT = "$MAIN_Font"  # fontconfig_en.txt: NB Architekt Light, the font ist_glyphs.json measures
+IST_SIZE = 5             # font size of the field, in its own pixels (its ascent, 4, is whole)
+IST_FIELD = (12.0, 10.0)  # field width and height, in its own pixels: room for the widest and deepest icons
+IST_INK = 56.0           # the icon's longer side, in grid units
+GUTTER = 2.0
+
+
+def ist_place(box_, ascent):
+    """Scale and position of the field so the icon's ink box (ems from the pen) is centered in the grid."""
+    left, top, right, bottom = box_
+    scale = IST_INK / (max(right - left, bottom - top) * IST_SIZE)
+    x = 32 - scale * (GUTTER + (left + right) / 2 * IST_SIZE)
+    y = 32 - scale * (GUTTER + (ascent + (top + bottom) / 2) * IST_SIZE)
+    return round(scale, 4), round(x, 3), round(y, 3)
+
+
+def ist_glyphs():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ist_glyphs.json")
+    if not os.path.exists(path):
+        return 0.8, {}
+    data = json.load(open(path))
+    return data["ascent"], data["glyphs"]
+
+
+def build_abc(class_names, ist):
+    abc = Abc()
+    chain = [abc.qname(p, n) for p, n in BASE_CHAIN]
+    depth = len(chain)
+    for name in class_names:
+        abc.add_class(PACKAGE, name, chain, bytes([0xD0, 0x30, 0xD0, 0x49, 0x00, 0x47]))
+    ascent, glyphs = ist
+    if not glyphs:
+        return abc.bytes()
+
+    # StarUIInjector.GlyphIcon: one text field with one character of IconSortingTags' fonts. Its size
+    # in StarUI's sense (width, height) is the 64-unit grid, whatever the field's own bounds are.
+    P = abc.public
+    number, void = P("Number"), P("void")
+    draw_name = P("__suiiGlyph")
+    text_field, text_format = abc.qname("flash.text", "TextField"), abc.qname("flash.text", "TextFormat")
+    draw = abc.method(params=(0, 0, 0, 0))
+    get_w, set_w, get_h, set_h = abc.method(returns=number), abc.method((number,), void), abc.method(returns=number), abc.method((number,), void)
+
+    def setp(prop, value):  # getlocal 5; <value>; setproperty prop
+        return bytes([0x62, 5]) + value + bytes([0x61]) + u30(P(prop))
+
+    code = bytearray([0xD0, 0x30, 0x5D]) + u30(text_field) + bytes([0x4A]) + u30(text_field) + bytes([0, 0x63, 5])
+    code += setp("embedFonts", bytes([0x26])) + setp("selectable", bytes([0x27])) + setp("mouseEnabled", bytes([0x27]))
+    code += setp("width", bytes([0x2F]) + u30(abc.double(IST_FIELD[0]))) + setp("height", bytes([0x2F]) + u30(abc.double(IST_FIELD[1])))
+    code += setp("defaultTextFormat", bytes([0x5D]) + u30(text_format) + bytes([0x2C]) + u30(abc.s(IST_FONT)) + bytes([0x24, IST_SIZE, 0x2D])
+                 + u30(abc.int_(0xFFFFFF)) + bytes([0x4A]) + u30(text_format) + bytes([3]))
+    code += setp("text", bytes([0xD1])) + setp("scaleX", bytes([0xD2])) + setp("scaleY", bytes([0xD2]))
+    code += setp("x", bytes([0xD3])) + setp("y", bytes([0x62, 4]))
+    code += bytes([0xD0, 0x62, 5, 0x4F]) + u30(P("addChild")) + bytes([1, 0x47])
+    scope = (depth + 3, depth + 4)  # as the class's own iinit
+    abc.body(draw, 5, 6, scope, code)
+    for getter, setter, scale in ((get_w, set_w, "scaleX"), (get_h, set_h, "scaleY")):
+        abc.body(getter, 2, 1, scope, bytes([0xD0, 0x30, 0x24, 64, 0xD0, 0x66]) + u30(P(scale)) + bytes([0xA2, 0x48]))
+        abc.body(setter, 3, 2, scope, bytes([0xD0, 0x30, 0xD0, 0xD1, 0x24, 64, 0xA3, 0x61]) + u30(P(scale)) + bytes([0x47]))
+    traits = (u30(draw_name) + bytes([0x01]) + u30(0) + u30(draw)
+              + u30(P("width")) + bytes([0x22]) + u30(0) + u30(get_w) + u30(P("width")) + bytes([0x23]) + u30(0) + u30(set_w)
+              + u30(P("height")) + bytes([0x22]) + u30(0) + u30(get_h) + u30(P("height")) + bytes([0x23]) + u30(0) + u30(set_h))
+    glyph_icon = abc.add_class(PACKAGE, "GlyphIcon", chain, bytes([0xD0, 0x30, 0xD0, 0x49, 0x00, 0x47]), traits=traits, trait_count=5)
+
+    # StarUIInjector.IST_XXXX: IconSortingTags' character U+XXXX, placed by its measured ink.
+    chain2 = chain + [glyph_icon]
+    for code_hex, box_ in glyphs.items():
+        scale, x, y = ist_place(box_, ascent)
+        iinit = bytearray([0xD0, 0x30, 0xD0, 0x49, 0x00, 0xD0, 0x2C]) + u30(abc.s(chr(int(code_hex, 16))))
+        for v in (scale, x, y):
+            iinit += bytes([0x2F]) + u30(abc.double(v))
+        iinit += bytes([0x4F]) + u30(draw_name) + bytes([4, 0x47])
+        abc.add_class(PACKAGE, "IST_" + code_hex, chain2, iinit, iinit_stack=5)
+    return abc.bytes()
 
 
 # ------------------------------------------------------------------ SWF
@@ -238,7 +354,7 @@ def build(path):
         next_id += 2
     listing = struct.pack("<H", len(symbols)) + b"".join(struct.pack("<H", i) + n.encode() + b"\0" for i, n in symbols)
     body += tag(56, listing)  # ExportAssets
-    body += tag(82, struct.pack("<I", 1) + PACKAGE.encode() + b"\0" + build_abc(names))  # DoABC, lazy
+    body += tag(82, struct.pack("<I", 1) + PACKAGE.encode() + b"\0" + build_abc(names, ist_glyphs()))  # DoABC, lazy
     body += tag(76, listing)  # SymbolClass
     body += tag(1, b"") + tag(0, b"")
     data = b"CWS" + bytes([10]) + struct.pack("<I", 8 + len(body)) + zlib.compress(bytes(body), 9)

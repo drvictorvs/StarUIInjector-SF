@@ -35,6 +35,8 @@ namespace SUII::Rules
 		std::vector<Pattern>                             g_patterns;  // tags, in file and line order
 		std::vector<Pattern>                             g_colors;    // colors, in file and line order
 
+		bool GlobMatch(std::string_view a_glob, std::string_view a_text);
+
 		// A condition of a [Variants] or [NameIcons] rule.
 		struct Condition
 		{
@@ -51,8 +53,13 @@ namespace SUII::Rules
 			};
 			Kind                      kind{ Kind::kQuest };
 			bool                      negate{ false };
-			std::string               glob;  // lower case
+			std::vector<std::string>  globs;  // lower case; any of them ("a|b")
 			std::vector<RE::FormType> types;
+
+			bool Matches(std::string_view a_text) const
+			{
+				return std::ranges::any_of(globs, [&](const std::string& a_glob) { return GlobMatch(a_glob, a_text); });
+			}
 		};
 
 		struct VariantRule
@@ -74,6 +81,7 @@ namespace SUII::Rules
 		std::vector<VariantRule>  g_variantRules;
 		std::vector<NameIconRule> g_nameIconRules;
 		bool                      g_wantsQuest{ false };
+		std::size_t               g_istSkipped{ 0 };  // rules left out: only IconSortingTags' icons, with bIconSortingTags = 0
 
 		// What the conditions read about a base form, worked out once per form.
 		struct Facts
@@ -185,6 +193,18 @@ namespace SUII::Rules
 			}
 		}
 
+		// "a|b|c" -> the lower-case alternatives, blank ones left out.
+		std::vector<std::string> Alternatives(std::string_view a_text)
+		{
+			std::vector<std::string> out;
+			for (auto& part : Split(a_text, '|')) {
+				if (!part.empty()) {
+					out.push_back(Lower(part));
+				}
+			}
+			return out;
+		}
+
 		// StarUI's own icons are written Tags.X, Cats.X, Icon.X or Rarity.X (or a bare class name).
 		std::string FullClass(const std::string& a_class)
 		{
@@ -197,6 +217,20 @@ namespace SUII::Rules
 				return "M8r.Starfield.Gfx." + a_class;
 			}
 			return a_class;
+		}
+
+		// "class | fallback | ..." -> full class names. IconSortingTags' icons (StarUIInjector.IST_XXXX)
+		// are left out when bIconSortingTags is off, so the next class stands in.
+		std::vector<std::string> IconClasses(std::string_view a_text)
+		{
+			std::vector<std::string> out;
+			for (const auto& cls : Split(a_text, '|')) {
+				if (cls.empty() || (!Settings::Get().iconSortingTags && cls.starts_with("StarUIInjector.IST_"))) {
+					continue;
+				}
+				out.push_back(FullClass(cls));
+			}
+			return out;
 		}
 
 		// Case-insensitive glob: * any run of characters, ? any one. a_glob is lower case.
@@ -351,17 +385,19 @@ namespace SUII::Rules
 					g_wantsQuest = true;
 				} else if (kind == "damage") {
 					c.kind = Kind::kDamage;
-					c.glob = Lower(arg);
-					if (c.glob != "physical" && c.glob != "energy" && c.glob != "particle" && c.glob != "em") {
-						REX::WARN("{}: \"{}\": damage is physical, energy, particle or em", a_source, part);
-						return false;
+					c.globs = Alternatives(arg);
+					for (const auto& family : c.globs) {
+						if (family != "physical" && family != "energy" && family != "particle" && family != "em") {
+							REX::WARN("{}: \"{}\": damage is physical, energy, particle or em", a_source, part);
+							return false;
+						}
 					}
 				} else if (kind == "effect" || kind == "keyword" || kind == "editorid" || kind == "name" || kind == "tag") {
 					c.kind = kind == "effect" ? Kind::kEffect : kind == "keyword" ? Kind::kKeyword : kind == "editorid" ? Kind::kEditorID :
 					         kind == "name"   ? Kind::kName :
 					                            Kind::kTag;
-					c.glob = Lower(arg);
-					if (c.glob.empty()) {
+					c.globs = Alternatives(arg);
+					if (c.globs.empty()) {
 						REX::WARN("{}: \"{}\" needs a pattern", a_source, part);
 						return false;
 					}
@@ -402,11 +438,7 @@ namespace SUII::Rules
 				return;
 			}
 			const auto parts = Split(a_value, ',');
-			for (const auto& cls : Split(parts[0], '|')) {
-				if (!cls.empty()) {
-					rule.variant.iconClasses.push_back(FullClass(cls));
-				}
-			}
+			rule.variant.iconClasses = IconClasses(parts[0]);
 			if (parts.size() > 1 && !parts[1].empty()) {
 				rule.variant.color = ParseColor(parts[1]);
 				if (!rule.variant.color) {
@@ -414,10 +446,19 @@ namespace SUII::Rules
 				}
 			}
 			if (rule.variant.iconClasses.empty() && !rule.variant.color) {
-				REX::WARN("{}: \"{} = {}\" changes neither the icon nor the color", a_source, a_key, a_value);
+				if (!Settings::Get().iconSortingTags && parts[0].find("StarUIInjector.IST_") != std::string::npos) {
+					++g_istSkipped;  // only IconSortingTags' icon, and those are off
+				} else {
+					REX::WARN("{}: \"{} = {}\" changes neither the icon nor the color", a_source, a_key, a_value);
+				}
 				return;
 			}
-			rule.variant.id = "v" + std::to_string(g_variantRules.size() + 1);
+			// Rules with the same icon and color share an id, so their items share one tag (one entry in
+			// StarUI's sidebar) for each tag they come from.
+			const auto same = std::ranges::find_if(g_variantRules, [&](const VariantRule& a_other) {
+				return a_other.variant.iconClasses == rule.variant.iconClasses && a_other.variant.color == rule.variant.color;
+			});
+			rule.variant.id = same != g_variantRules.end() ? same->variant.id : "v" + std::to_string(g_variantRules.size() + 1);
 			rule.variant.text = a_key;
 			rule.variant.source = a_source;
 			REX::INFO("{}: variant {}: \"{}\" -> {}", a_source, rule.variant.id, a_key, a_value);
@@ -506,7 +547,7 @@ namespace SUII::Rules
 		{
 			using Kind = Condition::Kind;
 			const auto any = [&](const std::vector<std::string>& a_list) {
-				return std::ranges::any_of(a_list, [&](const std::string& a_text) { return GlobMatch(a_condition.glob, a_text); });
+				return std::ranges::any_of(a_list, [&](const std::string& a_text) { return a_condition.Matches(a_text); });
 			};
 			bool result = false;
 			switch (a_condition.kind) {
@@ -522,7 +563,7 @@ namespace SUII::Rules
 					                     energy                   ? "energy" :
 					                     (d & kPhysical)          ? "physical" :
 					                                                "";
-					result = a_condition.glob == family;
+					result = std::ranges::find(a_condition.globs, std::string(family)) != a_condition.globs.end();
 					break;
 				}
 			case Kind::kEffect:
@@ -532,13 +573,13 @@ namespace SUII::Rules
 				result = any(a_facts.keywords);
 				break;
 			case Kind::kEditorID:
-				result = !a_facts.editorID.empty() && GlobMatch(a_condition.glob, a_facts.editorID);
+				result = !a_facts.editorID.empty() && a_condition.Matches(a_facts.editorID);
 				break;
 			case Kind::kName:
-				result = !a_facts.name.empty() && GlobMatch(a_condition.glob, a_facts.name);
+				result = !a_facts.name.empty() && a_condition.Matches(a_facts.name);
 				break;
 			case Kind::kTag:
-				result = GlobMatch(a_condition.glob, Lower(a_entry.tag));
+				result = a_condition.Matches(Lower(a_entry.tag));
 				break;
 			case Kind::kType:
 				result = std::ranges::find(a_condition.types, a_facts.type) != a_condition.types.end();
@@ -558,10 +599,10 @@ namespace SUII::Rules
 			Tag tag;
 			tag.name = a_name;
 			tag.source = a_source;
-			for (const auto& cls : Split(parts[0], '|')) {
-				if (!cls.empty()) {
-					tag.iconClasses.push_back(FullClass(cls));
-				}
+			tag.iconClasses = IconClasses(parts[0]);
+			if (tag.iconClasses.empty() && !Settings::Get().iconSortingTags && parts[0].find("StarUIInjector.IST_") != std::string::npos) {
+				++g_istSkipped;
+				return;
 			}
 			if (tag.iconClasses.empty()) {
 				REX::WARN("{}: tag \"{}\" has no icon class", a_source, a_name);
@@ -634,6 +675,7 @@ namespace SUII::Rules
 		g_variantRules.clear();
 		g_nameIconRules.clear();
 		g_wantsQuest = false;
+		g_istSkipped = 0;
 		g_facts.clear();
 		g_matched.clear();
 		g_colored.clear();
@@ -653,6 +695,17 @@ namespace SUII::Rules
 				}
 			}
 			std::ranges::sort(g_iconLibraries, [](const auto& a, const auto& b) { return Lower(a) < Lower(b); });
+		}
+		// IconSortingTags puts its fonts in Data/Interface as loose files; the vanilla ones are in an archive.
+		if (Settings::Get().iconSortingTags) {
+			if (std::filesystem::exists("Data/Interface/fonts_en.gfx", ec)) {
+				REX::INFO("IconSortingTags' icons on (a loose Data/Interface/fonts_en.gfx is there)");
+			} else {
+				REX::WARN("IconSortingTags' icons on, but there is no loose Data/Interface/fonts_en.gfx: without its fonts its icons show as "
+						  "blanks or dots (bIconSortingTags = 0 puts the plugin's own icons in their place)");
+			}
+		} else {
+			REX::INFO("IconSortingTags' icons off (bIconSortingTags = 0): the rules' other icons stand in");
 		}
 		for (const auto& library : g_iconLibraries) {
 			REX::INFO("Icon library: {}/{}", iconFolder.string(), library);
@@ -731,6 +784,9 @@ namespace SUII::Rules
 		}
 		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns, {} variants, {} name icons", files.size(),
 			g_tags.size(), g_items.size(), g_patterns.size(), g_colors.size(), g_variantRules.size(), g_nameIconRules.size());
+		if (g_istSkipped) {
+			REX::INFO("{} rules with only IconSortingTags' icons left out (bIconSortingTags = 0)", g_istSkipped);
+		}
 	}
 
 	const std::string* TagFor(std::uint32_t a_formID)

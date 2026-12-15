@@ -19,6 +19,10 @@ namespace SUII
 		// Small icons after item names ([NameIcons] in the rule files), at most this many per item. The
 		// rule files' icons are characters of IconSortingTags' fonts (its fonts_*.gfx must be installed).
 		bool          nameIcons{ true };
+
+		// Use IconSortingTags' icons (the icon library's StarUIInjector.IST_XXXX classes, drawn from
+		// its fonts) where the rule files name them; off, the next class on each rule stands in.
+		bool iconSortingTags{ true };
 		std::uint32_t maxNameIcons{ 4 };
 		std::uint32_t nameIconSpacing{ 4 };  // pixels after each icon
 

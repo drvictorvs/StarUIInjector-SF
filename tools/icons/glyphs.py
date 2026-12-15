@@ -578,6 +578,54 @@ def pill_slash():
     return unary_union([pill.difference(split).difference(bar.buffer(3.5)), bar]).intersection(box(0, 0, 64, 64))
 
 
+def heater_shield(top=6.0, dip=4.5, half=22.0, shoulder=33.0, tip=61.0):
+    """A shield with a dipping top edge, straight sides and a rounded point (as IconSortingTags' shields)."""
+    left, right = 32 - half, 32 + half
+    edge = [(left + 2 * half * i / 24, top + dip * math.sin(math.pi * i / 24)) for i in range(25)]
+    side = []
+    for i in range(1, 25):  # right side: down, then a curve into the point
+        t = i / 24
+        x = (1 - t) ** 2 * right + 2 * (1 - t) * t * (right - 2) + t * t * 32
+        y = (1 - t) ** 2 * shoulder + 2 * (1 - t) * t * (tip - 9) + t * t * tip
+        side.append((x, y))
+    pts = edge + [(right, shoulder)] + side + [(64 - x, y) for x, y in reversed(side[:-1])] + [(left, shoulder)]
+    return smooth(Polygon(pts), 1.5)
+
+
+def energy_shield():
+    """Energy resistance: the shield's rim, then a filled shield with a lightning bolt cut out of it."""
+    outer = heater_shield()
+    rim = outer.difference(outer.buffer(-4, quad_segs=R))
+    inside = outer.buffer(-7, quad_segs=R)
+    bolt = smooth(Polygon([(37, 14), (23, 37), (31, 37), (26, 54), (42, 29), (34, 29), (40, 14)]), 0.8)
+    return unary_union([rim, inside.difference(bolt.buffer(1.6, quad_segs=R))])
+
+
+def bandage():
+    """An adhesive bandage, corner to corner: the pad outlined, holes in the ends."""
+    strip = rbox(2, 21, 62, 43, 11)
+    pad = rbox(22, 21, 42, 43, 1)
+    holes = unary_union([circ(x, y, 1.9) for x in (10, 15) for y in (27.5, 36.5)] + [circ(x, y, 1.9) for x in (49, 54) for y in (27.5, 36.5)])
+    cut = unary_union([box(19.8, 16, 22.2, 48), box(41.8, 16, 44.2, 48)])
+    shape = strip.difference(cut).difference(holes)
+    return affinity.rotate(shape, -45, origin=(32, 32)).intersection(box(0, 0, 64, 64))
+
+
+def antibiotic():
+    """Antibiotics: a pill bottle with a capsule cut out of its label."""
+    cap = rbox(17, 3, 47, 13, 2.5)
+    body = rbox(13, 15, 51, 61, 6)
+    capsule = affinity.rotate(rbox(19, 32, 45, 44, 6), -40, origin=(32, 38))
+    half = affinity.rotate(rbox(32, 34.6, 42.4, 41.4, 3.4), -40, origin=(32, 38))
+    return unary_union([cap, body.difference(capsule.buffer(2.2, quad_segs=R)).union(half)])
+
+
+def astra():
+    """Astra: a coin with a four-pointed star."""
+    ring = circ(32, 32, 29).difference(circ(32, 32, 24.5))
+    return unary_union([ring, sparkle(32, 32, 20, 0.3)])
+
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -628,6 +676,10 @@ GLYPHS.update({
     "DrugSpeech": speech,
     "DrugMind": lightbulb,
     "DrugAddiction": pill_slash,
+    "DrugEnergyResist": energy_shield,
+    "DrugBandage": bandage,
+    "DrugAntibiotic": antibiotic,
+    "Astra": astra,
 })
 
 

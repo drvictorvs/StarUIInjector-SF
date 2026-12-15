@@ -76,6 +76,8 @@ namespace SUII
 				debugLog = ParseBool(value, debugLog);
 			} else if (key == "bnameicons") {
 				nameIcons = ParseBool(value, nameIcons);
+			} else if (key == "biconsortingtags") {
+				iconSortingTags = ParseBool(value, iconSortingTags);
 			} else if (key == "imaxnameicons") {
 				try {
 					maxNameIcons = static_cast<std::uint32_t>(std::stoul(value));
