@@ -626,6 +626,157 @@ def astra():
     return unary_union([ring, sparkle(32, 32, 20, 0.3)])
 
 
+# ------------------------------------------------------------------ ammo
+SEAM = 1.6  # the cut between a bullet and its case
+
+
+def half_ellipse(cx, base, w, h, n=24):
+    """A nose: half an ellipse w wide and h tall, standing on y = base."""
+    return Polygon([(cx - w / 2 * math.cos(math.pi * i / n), base - h * math.sin(math.pi * i / n)) for i in range(n + 1)])
+
+
+def ogive(cx, base, w, h, n=24):
+    """A pointed (spitzer) nose: two arcs meeting at a point h above base."""
+    left = [(cx - w / 2 + w / 2 * (1 - math.cos(math.pi / 2 * i / n)) ** 1.6, base - h * math.sin(math.pi / 2 * i / n)) for i in range(n + 1)]
+    return Polygon(left + [(2 * cx - x, y) for x, y in reversed(left)])
+
+
+def pistol_round(cx, top, bottom, w=13.0):
+    """A pistol cartridge: straight case with a groove near the base, round-nose bullet."""
+    seam = top + (bottom - top) * 0.42
+    bullet = unary_union([half_ellipse(cx, seam - 4, w - 1.5, seam - 4 - top), box(cx - (w - 1.5) / 2, seam - 4, cx + (w - 1.5) / 2, seam)])
+    case = box(cx - w / 2, seam + SEAM, cx + w / 2, bottom).difference(box(cx - w / 2 - 1, bottom - 6, cx + w / 2 + 1, bottom - 4.4))
+    rim = box(cx - w / 2 + 1, bottom - 4.4, cx + w / 2 - 1, bottom - 6)
+    return unary_union([bullet, case, rim])
+
+
+def rifle_round(cx, top, bottom, w=12.0):
+    """A rifle cartridge: bottlenecked case, pointed bullet."""
+    neck_w, shoulder = w * 0.58, top + (bottom - top) * 0.40
+    neck_top = shoulder - 6
+    bullet = ogive(cx, neck_top - SEAM, neck_w, neck_top - SEAM - top)
+    case = Polygon([(cx - w / 2, bottom), (cx - w / 2, shoulder + 3), (cx - neck_w / 2, shoulder - 1), (cx - neck_w / 2, neck_top),
+                    (cx + neck_w / 2, neck_top), (cx + neck_w / 2, shoulder - 1), (cx + w / 2, shoulder + 3), (cx + w / 2, bottom)])
+    case = case.difference(box(cx - w / 2 - 1, bottom - 5.6, cx + w / 2 + 1, bottom - 4.2))
+    return unary_union([bullet, case])
+
+
+def ammo_pistol():
+    """Pistol ammo (.27, .43 Ultramag, .45 ACP, 7.5mm Whitehot): three round-nose cartridges."""
+    return unary_union([pistol_round(x, 12, 58) for x in (14, 32, 50)])
+
+
+def ammo_rifle():
+    """Rifle ammo (7.62x39mm, 9x39mm): three bottlenecked, pointed cartridges."""
+    return unary_union([rifle_round(x, 3, 61) for x in (14, 32, 50)])
+
+
+def caseless_round(cx, top, bottom, w=14.0):
+    """A caseless round: a square-cornered block of propellant, the bullet's tip at its top, a cap band."""
+    block = box(cx - w / 2, top + 8, cx + w / 2, bottom).difference(box(cx - w / 2 - 1, top + 15, cx + w / 2 + 1, top + 16.6))
+    tip = half_ellipse(cx, top + 8 - SEAM, w * 0.5, 8 - SEAM)
+    return unary_union([block, tip])
+
+
+def ammo_caseless():
+    """Caseless ammo (7.77mm, 11mm, .50 caseless): three square blocks with the bullet's tip showing."""
+    return unary_union([caseless_round(x, 8, 58) for x in (14, 32, 50)])
+
+
+def ammo_ct():
+    """Cased telescoped ammo (6.5mm CT): round-shouldered cylinders, the bullet's tip just showing."""
+    def ct(cx, w=14.0):
+        body = rbox(cx - w / 2, 16, cx + w / 2, 58, 4.5).difference(box(cx - w / 2 - 1, 50, cx + w / 2 + 1, 51.6))
+        tip = half_ellipse(cx, 16 - SEAM + 0.6, 5.5, 6)
+        return unary_union([body, tip])
+    return unary_union([ct(x) for x in (14, 32, 50)])
+
+
+def ammo_mag():
+    """Magnetic accelerator ammo (the MI Arrays): three finned darts."""
+    def dart(cx):
+        shaft = Polygon([(cx, 3), (cx + 2.6, 12), (cx + 2.6, 46), (cx - 2.6, 46), (cx - 2.6, 12)])
+        fins = Polygon([(cx - 2.6, 38), (cx - 8, 54), (cx - 8, 61), (cx + 8, 61), (cx + 8, 54), (cx + 2.6, 38)])
+        fins = fins.difference(box(cx - 1.1, 50, cx + 1.1, 62))
+        band = box(cx - 4.2, 22, cx + 4.2, 27)
+        return unary_union([shaft, fins, band])
+    return unary_union([dart(x) for x in (14, 32, 50)])
+
+
+def ammo_shell():
+    """Shotgun shells (12G, 15x25 CLL, caseless shells): two shells, rolled tops, brass heads."""
+    def shell(cx, w=20.0):
+        hull = rbox(cx - w / 2, 6, cx + w / 2, 44, 4).difference(box(cx - w / 2 - 1, 11, cx + w / 2 + 1, 12.6))
+        head = unary_union([box(cx - w / 2, 44 + SEAM, cx + w / 2, 55), rbox(cx - w / 2 - 1.2, 55, cx + w / 2 + 1.2, 60, 1)])
+        return unary_union([hull, head.difference(box(cx - w / 2 - 1, 50, cx + w / 2 + 1, 51.4))])
+    return unary_union([shell(19), shell(45)])
+
+
+def ammo_rivet():
+    """Rivets (12.5mm ST Rivet): two blind rivets, mandrel, flange and sleeve."""
+    def rivet(cx, top):
+        pin = unary_union([box(cx - 1.8, top, cx + 1.8, top + 20), circ(cx, top + 1.5, 3)])
+        flange = rbox(cx - 13, top + 20, cx + 13, top + 26, 2.5)
+        sleeve = rbox(cx - 6.5, top + 26, cx + 6.5, top + 50, 2)
+        return unary_union([pin, flange, sleeve.difference(box(cx - 7.5, top + 33, cx + 7.5, top + 34.4))])
+    return unary_union([rivet(18, 7), rivet(46, 7)])
+
+
+def ammo_grenade():
+    """40mm grenades (40MM XPL): one fat round, banded projectile on a short case."""
+    cx = 32
+    nose = half_ellipse(cx, 26, 30, 20)
+    body = box(cx - 15, 26, cx + 15, 38)
+    bands = unary_union([box(cx - 16, 29, cx + 16, 30.6), box(cx - 16, 34, cx + 16, 35.6)])
+    case = unary_union([box(cx - 14, 38 + SEAM, cx + 14, 55), rbox(cx - 16, 55, cx + 16, 61, 1.5)])
+    return unary_union([nose, body.difference(bands), case])
+
+
+def ammo_cell():
+    """Laser cartridges (1.5KV and 3KV LZR): a power cell with a lightning bolt cut out."""
+    cell = unary_union([rbox(14, 9, 50, 61, 5), rbox(24, 3, 40, 10, 1.5)])
+    bolt = smooth(Polygon([(36, 15), (21, 38), (30, 38), (26, 56), (43, 31), (34, 31), (39, 15)]), 0.8)
+    return cell.difference(bolt.buffer(1.0, quad_segs=R))
+
+
+def fuse(cx, cy, length, w, angle, blades=False):
+    """A cartridge fuse: a tube with a filament, capped at both ends (blade contacts on heavy ones)."""
+    half = length / 2
+    cap = 8.5 if not blades else 7.0
+    tube = rbox(cx - half + cap - 1, cy - w / 2 + 1.5, cx + half - cap + 1, cy + w / 2 - 1.5, 1.5)
+    window = rbox(cx - half + cap + 1.5, cy - w / 2 + 4, cx + half - cap - 1.5, cy + w / 2 - 4, 1)
+    wire = stroke([(cx - half + cap, cy), (cx - 4, cy - w * 0.12), (cx + 4, cy + w * 0.12), (cx + half - cap, cy)], 1.6)
+    caps = unary_union([rbox(cx - half + (5 if blades else 0), cy - w / 2, cx - half + cap + (5 if blades else 0), cy + w / 2, 1.5),
+                        rbox(cx + half - cap - (5 if blades else 0), cy - w / 2, cx + half - (5 if blades else 0), cy + w / 2, 1.5)])
+    parts = [tube.difference(window).union(wire.intersection(window)), caps]
+    if blades:
+        parts += [rbox(cx - half - 1, cy - w * 0.18, cx - half + 6, cy + w * 0.18, 1), rbox(cx + half - 6, cy - w * 0.18, cx + half + 1, cy + w * 0.18, 1)]
+    return affinity.rotate(unary_union(parts), angle, origin=(cx, cy))
+
+
+def ammo_fuse_light():
+    """Light particle fuses: a slim cartridge fuse."""
+    return fuse(32, 32, 74, 20, -45)
+
+
+def ammo_fuse_heavy():
+    """Heavy particle fuses: a thick fuse with blade contacts."""
+    return fuse(32, 32, 76, 30, -45, blades=True)
+
+
+def ammo_rocket():
+    """Rockets (20mm Particle Rocket): a finned rocket, nose up and to the right."""
+    cx = 32
+    body = rbox(cx - 7, 16, cx + 7, 50, 1.5)
+    nose = ogive(cx, 16 - SEAM, 14, 14)
+    fins = unary_union([Polygon([(cx - 7, 38), (cx - 15, 52), (cx - 15, 60), (cx - 7, 54)]),
+                        Polygon([(cx + 7, 38), (cx + 15, 52), (cx + 15, 60), (cx + 7, 54)])])
+    nozzle = Polygon([(cx - 5, 50), (cx + 5, 50), (cx + 6.5, 58), (cx - 6.5, 58)])
+    band = box(cx - 8, 22, cx + 8, 23.6)
+    rocket = unary_union([body.difference(band), nose, fins, nozzle])
+    return affinity.rotate(rocket, -45, origin=(32, 34))
+
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -680,6 +831,18 @@ GLYPHS.update({
     "DrugBandage": bandage,
     "DrugAntibiotic": antibiotic,
     "Astra": astra,
+    "AmmoPistol": ammo_pistol,
+    "AmmoRifle": ammo_rifle,
+    "AmmoCaseless": ammo_caseless,
+    "AmmoCT": ammo_ct,
+    "AmmoMag": ammo_mag,
+    "AmmoShell": ammo_shell,
+    "AmmoRivet": ammo_rivet,
+    "AmmoGrenade": ammo_grenade,
+    "AmmoCell": ammo_cell,
+    "AmmoFuseLight": ammo_fuse_light,
+    "AmmoFuseHeavy": ammo_fuse_heavy,
+    "AmmoRocket": ammo_rocket,
 })
 
 
