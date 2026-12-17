@@ -73,6 +73,14 @@ namespace SUII::Rules
 		kEnergy = 1 << 3,    // 3
 	};
 
+	// The damage family of Damage flags: "em" (any EM), "particle" (physical with energy or electric),
+	// "electric" (electric alone), "energy", "physical", or "" (none).
+	std::string_view DamageFamily(std::uint32_t a_damage);
+
+	// [DamageColors]: "family = RRGGBB" (blank: the tag's own color). The color of a_damage's family;
+	// electric falls back to energy's.
+	std::optional<std::uint32_t> DamageColor(std::uint32_t a_damage);
+
 	struct Entry
 	{
 		std::uint32_t formID{ 0 };
@@ -89,6 +97,7 @@ namespace SUII::Rules
 		std::string                  id;           // "v3", unique in the session
 		std::vector<std::string>     iconClasses;  // empty: the tag's own icon
 		std::optional<std::uint32_t> color;        // empty: the tag's own color
+		bool                         damageColor{ false };  // "damage" for the color: [DamageColors]' color for the item's damage
 		std::string                  text;         // the rule as written, for the log
 		std::string                  source;
 	};

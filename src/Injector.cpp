@@ -772,8 +772,11 @@ namespace SUII::Injector
 			if (!a_entry.GetMember("aElementalStats", &stats) || !stats.IsArray() || !stats.GetMember("length", &lengthValue)) {
 				return 0;
 			}
-			std::uint32_t flags = 0;
-			const auto    length = std::min<std::uint32_t>(UInt(lengthValue).value_or(0), 16);
+			// A type counts when it is at least a tenth of the largest: mines and grenades carry a token
+			// 1 physical beside their real damage.
+			std::array<double, 32> amounts{};
+			double                 largest = 0;
+			const auto             length = std::min<std::uint32_t>(UInt(lengthValue).value_or(0), 16);
 			for (std::uint32_t i = 0; i < length; ++i) {
 				Value stat, type, value;
 				if (!stats.GetMember(std::to_string(i), &stat) || !stat.IsObject()) {
@@ -782,7 +785,14 @@ namespace SUII::Injector
 				stat.GetMember("iElementalType", &type);
 				stat.GetMember("fValue", &value);
 				if (const auto t = UInt(type); t && *t < 32 && Number(value) > 0) {
-					flags |= 1u << *t;
+					amounts[*t] += Number(value);
+					largest = std::max(largest, amounts[*t]);
+				}
+			}
+			std::uint32_t flags = 0;
+			for (std::uint32_t t = 0; t < 32; ++t) {
+				if (amounts[t] > 0 && amounts[t] >= largest * 0.1) {
+					flags |= 1u << t;
 				}
 			}
 			return flags;
@@ -849,7 +859,7 @@ namespace SUII::Injector
 				return;
 			}
 			const auto* rule = Rules::TagFor(*id);
-			const auto  color = Rules::ColorFor(*id);
+			auto        color = Rules::ColorFor(*id);
 			const bool  extras = Rules::VariantCount() > 0 || (Settings::Get().nameIcons && Rules::NameIconCount() > 0);
 			if (!rule && !color && !extras) {
 				return;
@@ -873,6 +883,12 @@ namespace SUII::Injector
 				return;  // the patched parser has given it its own copy already
 			}
 			const auto* variant = Rules::VariantFor(info);
+			if (!color && variant && variant->damageColor) {
+				color = Rules::DamageColor(info.damage);
+			}
+			if (variant && variant->iconClasses.empty() && !variant->color && !color) {
+				variant = nullptr;  // "damage" with no color for this damage, and no icon: nothing to change
+			}
 			if (!rule && !color && !variant) {
 				return;
 			}
@@ -978,7 +994,13 @@ namespace SUII::Injector
 			const auto info = EntryFor(*id, Text(a_params.args[1]), entry);
 			AddNameIcons(entry, info);
 			const auto* variant = Rules::VariantFor(info);
-			const auto  color = Rules::ColorFor(*id);
+			auto        color = Rules::ColorFor(*id);
+			if (!color && variant && variant->damageColor) {
+				color = Rules::DamageColor(info.damage);  // the [Colors] rules' color first
+			}
+			if (variant && variant->iconClasses.empty() && !variant->color && !color) {
+				variant = nullptr;
+			}
 			if (const char* own = MakeVariant(root, a_params.args[2], info.tag, variant, color)) {
 				*a_params.ret = Value(own);
 			}

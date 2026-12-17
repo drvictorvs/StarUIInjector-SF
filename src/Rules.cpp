@@ -83,6 +83,8 @@ namespace SUII::Rules
 		std::vector<NameIconRule> g_nameIconRules;
 		bool                      g_wantsQuest{ false };
 		std::size_t               g_istSkipped{ 0 };  // rules left out: only IconSortingTags' icons, with bIconSortingTags = 0
+		// [DamageColors]: family -> color (nullopt: the tag's own color)
+		std::unordered_map<std::string, std::optional<std::uint32_t>> g_damageColors;
 
 		// What the conditions read about a base form, worked out once per form.
 		struct Facts
@@ -388,8 +390,8 @@ namespace SUII::Rules
 					c.kind = Kind::kDamage;
 					c.globs = Alternatives(arg);
 					for (const auto& family : c.globs) {
-						if (family != "physical" && family != "energy" && family != "particle" && family != "em") {
-							REX::WARN("{}: \"{}\": damage is physical, energy, particle or em", a_source, part);
+						if (family != "physical" && family != "energy" && family != "particle" && family != "em" && family != "electric") {
+							REX::WARN("{}: \"{}\": damage is physical, energy, electric, particle or em", a_source, part);
 							return false;
 						}
 					}
@@ -423,7 +425,27 @@ namespace SUII::Rules
 			return true;
 		}
 
-		// "tag + conditions = class [| fallback ...], RRGGBB" in [Variants].
+		// "family = RRGGBB" in [DamageColors].
+		void AddDamageColor(const std::string& a_key, const std::string& a_value, const std::string& a_source)
+		{
+			const auto family = Lower(a_key);
+			if (family != "physical" && family != "energy" && family != "particle" && family != "em" && family != "electric") {
+				REX::WARN("{}: [DamageColors] \"{}\": the families are physical, energy, electric, particle and em", a_source, a_key);
+				return;
+			}
+			if (Trim(a_value).empty()) {
+				g_damageColors[family] = std::nullopt;
+				return;
+			}
+			const auto color = ParseColor(a_value);
+			if (!color) {
+				REX::WARN("{}: [DamageColors] \"{} = {}\" is not a color (RRGGBB)", a_source, a_key, a_value);
+				return;
+			}
+			g_damageColors[family] = color;
+		}
+
+		// "tag + conditions = class [| fallback ...], RRGGBB" in [Variants] (or "damage" for the color).
 		void AddVariant(const std::string& a_key, const std::string& a_value, const std::string& a_source)
 		{
 			const auto plus = a_key.find('+');
@@ -440,13 +462,15 @@ namespace SUII::Rules
 			}
 			const auto parts = Split(a_value, ',');
 			rule.variant.iconClasses = IconClasses(parts[0]);
-			if (parts.size() > 1 && !parts[1].empty()) {
+			if (parts.size() > 1 && Lower(parts[1]) == "damage") {
+				rule.variant.damageColor = true;
+			} else if (parts.size() > 1 && !parts[1].empty()) {
 				rule.variant.color = ParseColor(parts[1]);
 				if (!rule.variant.color) {
-					REX::WARN("{}: \"{}\": {} is not a color (RRGGBB)", a_source, a_key, parts[1]);
+					REX::WARN("{}: \"{}\": {} is not a color (RRGGBB, or damage)", a_source, a_key, parts[1]);
 				}
 			}
-			if (rule.variant.iconClasses.empty() && !rule.variant.color) {
+			if (rule.variant.iconClasses.empty() && !rule.variant.color && !rule.variant.damageColor) {
 				if (!Settings::Get().iconSortingTags && parts[0].find("StarUIInjector.IST_") != std::string::npos) {
 					++g_istSkipped;  // only IconSortingTags' icon, and those are off
 				} else {
@@ -457,7 +481,8 @@ namespace SUII::Rules
 			// Rules with the same icon and color share an id, so their items share one tag (one entry in
 			// StarUI's sidebar) for each tag they come from.
 			const auto same = std::ranges::find_if(g_variantRules, [&](const VariantRule& a_other) {
-				return a_other.variant.iconClasses == rule.variant.iconClasses && a_other.variant.color == rule.variant.color;
+				return a_other.variant.iconClasses == rule.variant.iconClasses && a_other.variant.color == rule.variant.color &&
+				       a_other.variant.damageColor == rule.variant.damageColor;
 			});
 			rule.variant.id = same != g_variantRules.end() ? same->variant.id : "v" + std::to_string(g_variantRules.size() + 1);
 			rule.variant.text = a_key;
@@ -557,14 +582,11 @@ namespace SUII::Rules
 				break;
 			case Kind::kDamage:
 				{
-					const auto d = a_entry.damage;
-					const bool energy = d & (kEnergy | kElectric);
-					const char* family = d & kEM                 ? "em" :
-					                     (d & kPhysical) && energy ? "particle" :
-					                     energy                   ? "energy" :
-					                     (d & kPhysical)          ? "physical" :
-					                                                "";
-					result = std::ranges::find(a_condition.globs, std::string(family)) != a_condition.globs.end();
+					// damage:energy takes electric too (as before electric was a family of its own)
+					const auto family = std::string(DamageFamily(a_entry.damage));
+					result = !family.empty() && std::ranges::any_of(a_condition.globs, [&](const std::string& a_glob) {
+						return a_glob == family || (a_glob == "energy" && family == "electric");
+					});
 					break;
 				}
 			case Kind::kEffect:
@@ -675,6 +697,7 @@ namespace SUII::Rules
 		g_colors.clear();
 		g_variantRules.clear();
 		g_nameIconRules.clear();
+		g_damageColors.clear();
 		g_wantsQuest = false;
 		g_istSkipped = 0;
 		g_facts.clear();
@@ -771,8 +794,11 @@ namespace SUII::Rules
 				AddVariant(line.key, line.value, line.source);
 			} else if (line.section == "nameicons") {
 				AddNameIcon(line.key, line.value, line.source);
+			} else if (line.section == "damagecolors") {
+				AddDamageColor(line.key, line.value, line.source);
 			} else if (line.section != "tags") {
-				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [Variants] and [NameIcons]",
+				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [Variants], [NameIcons] and "
+						  "[DamageColors]",
 					line.source, line.key);
 			}
 		}
@@ -804,6 +830,34 @@ namespace SUII::Rules
 		}
 		g_matched.emplace(a_formID, tag);
 		return tag;
+	}
+
+	std::string_view DamageFamily(std::uint32_t a_damage)
+	{
+		const bool energy = a_damage & kEnergy, electric = a_damage & kElectric, physical = a_damage & kPhysical;
+		return a_damage & kEM                    ? "em" :
+		       physical && (energy || electric) ? "particle" :
+		       energy                           ? "energy" :
+		       electric                         ? "electric" :
+		       physical                         ? "physical" :
+		                                          "";
+	}
+
+	std::optional<std::uint32_t> DamageColor(std::uint32_t a_damage)
+	{
+		const auto family = std::string(DamageFamily(a_damage));
+		if (family.empty()) {
+			return std::nullopt;
+		}
+		if (const auto it = g_damageColors.find(family); it != g_damageColors.end()) {
+			return it->second;
+		}
+		if (family == "electric") {
+			if (const auto it = g_damageColors.find("energy"); it != g_damageColors.end()) {
+				return it->second;
+			}
+		}
+		return std::nullopt;
 	}
 
 	std::optional<std::uint32_t> ColorFor(std::uint32_t a_formID)

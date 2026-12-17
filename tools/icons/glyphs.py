@@ -777,6 +777,106 @@ def ammo_rocket():
     return affinity.rotate(rocket, -45, origin=(32, 34))
 
 
+# ------------------------------------------------------------------ grenades and mines
+def emblem(shape, size, cx=32, cy=32):
+    """A 64-unit drawing scaled to about size units across, centered on (cx, cy)."""
+    x0, y0, x1, y1 = shape.bounds
+    k = size / max(x1 - x0, y1 - y0)
+    return affinity.translate(affinity.scale(shape, k, k, origin=((x0 + x1) / 2, (y0 + y1) / 2)), cx - (x0 + x1) / 2, cy - (y0 + y1) / 2)
+
+
+def burst(cx, cy, r_out, r_in, points=8):
+    pts = []
+    for i in range(points * 2):
+        a = math.pi * i / points - math.pi / 2
+        r = r_out if i % 2 == 0 else r_in
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return smooth(Polygon(pts), 0.6)
+
+
+def trefoil(cx, cy, r):
+    """Three lobes round a hole, like a hazard sign: for toxic gas."""
+    lobes = [circ(cx + r * 0.55 * math.cos(math.radians(a)), cy + r * 0.55 * math.sin(math.radians(a)), r * 0.42) for a in (-90, 30, 150)]
+    cuts = [circ(cx + r * 0.82 * math.cos(math.radians(a)), cy + r * 0.82 * math.sin(math.radians(a)), r * 0.24) for a in (-90, 30, 150)]
+    return unary_union(lobes).difference(unary_union(cuts)).difference(circ(cx, cy, r * 0.22)).union(
+        circ(cx, cy, r * 0.12)).difference(unary_union([stroke([(cx, cy), (cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))], r * 0.07) for a in (90, 210, 330)]))
+
+
+def grenade_body():
+    """A hand grenade, fuse up: an egg-shaped body, the fuse head, the lever down its right side and the ring."""
+    body = affinity.scale(circ(30, 41, 1), 17, 20)
+    head = rbox(23, 11, 37, 21, 2)
+    lever = unary_union([rbox(35, 12, 47, 17, 2), Polygon([(42, 15), (47, 15), (49, 36), (45, 40), (44, 22)])])
+    ring = circ(17, 13, 7).difference(circ(17, 13, 4.3))
+    return unary_union([body, head, lever, ring, box(19, 14, 24, 17)])
+
+
+def grenade_frag():
+    """Frag grenades: the pineapple, its body cut into segments."""
+    cuts = unary_union([box(10, y, 50, y + 1.6) for y in (30, 39.5, 49)] + [box(x, 20, x + 1.6, 62) for x in (21.5, 29.2, 36.9)])
+    return grenade_body().difference(cuts.intersection(affinity.scale(circ(30, 41, 1), 17, 20)))
+
+
+def grenade_impact():
+    """Impact grenades: a round grenade with a domed contact fuse on top and a band round its middle."""
+    body = circ(32, 41, 20).difference(box(10, 39, 54, 41.6))
+    collar = rbox(24, 17.5, 40, 23, 1.5)
+    dome = half_ellipse(32, 17.5 - 1.4, 14, 9)
+    return unary_union([body, collar, dome])
+
+
+def grenade_shrapnel():
+    """Shrapnel grenades: a smooth grenade with a burst cut into it."""
+    return grenade_body().difference(burst(30, 42, 12, 5.5))
+
+
+def grenade_vortex():
+    """Vortex grenades (Shattered Space): a smooth grenade with a spiral cut into it."""
+    spiral = [(30 + (1.5 + 1.25 * t) * math.cos(t), 42 + (1.5 + 1.25 * t) * math.sin(t)) for t in [i * 0.15 for i in range(70)]]
+    return grenade_body().difference(stroke(spiral, 2.2))
+
+
+def mine_with(mark, size=30):
+    """A mine seen from above: a disc with a rim, its mark cut out of the middle."""
+    disc = circ(32, 32, 29).difference(circ(32, 32, 24.5).difference(circ(32, 32, 22.8)))
+    return disc.difference(emblem(mark, size))
+
+
+def mine_frag():
+    """Fragmentation mines: a burst."""
+    return mine_with(burst(32, 32, 16, 7), 30)
+
+
+def mine_cryo():
+    """Cryo mines: a snowflake."""
+    return mine_with(snowflake(), 31)
+
+
+def mine_inferno():
+    """Inferno mines: a flame."""
+    return mine_with(flame(), 28)
+
+
+def mine_stun():
+    """Stun mines (EM): a magnet, as on the EM weapons."""
+    return mine_with(badge_em(), 26)
+
+
+def mine_toxic():
+    """Toxic gas mines: three lobes, like a hazard sign."""
+    return mine_with(trefoil(32, 32, 16), 31)
+
+
+def tesla_pylon():
+    """Tesla pylons: a coil tower with a ring on top."""
+    base = rbox(15, 55, 49, 61, 2)
+    column = Polygon([(24, 55), (40, 55), (36, 22), (28, 22)]).difference(
+        unary_union([box(20, y, 44, y + 1.8) for y in (30, 37, 44)]))
+    torus = affinity.scale(circ(32, 15, 1), 17, 7).difference(affinity.scale(circ(32, 15, 1), 9, 3))
+    sparks = unary_union([stroke([(9, 12), (5, 19), (10, 21), (5, 28)], 2.2), stroke([(55, 12), (59, 19), (54, 21), (59, 28)], 2.2)])
+    return unary_union([base, column, torus, sparks])
+
+
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
 GLYPHS = {
     "FuelCan": fuel_can,
@@ -843,6 +943,16 @@ GLYPHS.update({
     "AmmoFuseLight": ammo_fuse_light,
     "AmmoFuseHeavy": ammo_fuse_heavy,
     "AmmoRocket": ammo_rocket,
+    "GrenadeFrag": grenade_frag,
+    "GrenadeImpact": grenade_impact,
+    "GrenadeShrapnel": grenade_shrapnel,
+    "GrenadeVortex": grenade_vortex,
+    "MineFrag": mine_frag,
+    "MineCryo": mine_cryo,
+    "MineInferno": mine_inferno,
+    "MineStun": mine_stun,
+    "MineToxic": mine_toxic,
+    "TeslaPylon": tesla_pylon,
 })
 
 
