@@ -818,11 +818,14 @@ def grenade_frag():
 
 
 def grenade_impact():
-    """Impact grenades: a round grenade with a domed contact fuse on top and a band round its middle."""
-    body = circ(32, 41, 20).difference(box(10, 39, 54, 41.6))
-    collar = rbox(24, 17.5, 40, 23, 1.5)
-    dome = half_ellipse(32, 17.5 - 1.4, 14, 9)
-    return unary_union([body, collar, dome])
+    """Impact grenades: a banded canister under a fuse block with a red button, a guard bar running
+    down its left side and round under its base."""
+    body = rbox(23, 20, 47, 55, 4).difference(unary_union([box(22, 27, 48, 28.6), box(22, 47, 48, 48.6)]))
+    window = rbox(28, 32, 42, 43, 1.5).difference(stroke([(29, 42), (41, 33)], 2.2))
+    fuse = unary_union([rbox(26, 6, 44, 18.5, 2), Polygon([(23, 20), (47, 20), (44, 17), (26, 17)])])
+    button = rbox(39, 2.5, 45, 8, 1.2)
+    bar = stroke([(27, 9), (18, 13), (15, 22), (15, 50), (20, 59), (32, 62), (44, 59), (48, 54)], 3.4)
+    return unary_union([body.difference(window), fuse.difference(box(24, 10, 46, 11.4)), button, bar])
 
 
 def grenade_shrapnel():
@@ -836,45 +839,93 @@ def grenade_vortex():
     return grenade_body().difference(stroke(spiral, 2.2))
 
 
-def mine_with(mark, size=30):
-    """A mine seen from above: a disc with a rim, its mark cut out of the middle."""
-    disc = circ(32, 32, 29).difference(circ(32, 32, 24.5).difference(circ(32, 32, 22.8)))
-    return disc.difference(emblem(mark, size))
+def regular(cx, cy, r, n, rot=0.0):
+    return Polygon([(cx + r * math.cos(math.radians(rot + 360 * i / n)), cy + r * math.sin(math.radians(rot + 360 * i / n))) for i in range(n)])
 
 
-def mine_frag():
-    """Fragmentation mines: a burst."""
-    return mine_with(burst(32, 32, 16, 7), 30)
+def hex_holes(region, r, pitch):
+    """A honeycomb of hexagonal holes that fit inside region."""
+    cells = []
+    x0, y0, x1, y1 = region.bounds
+    row = 0
+    y = y0
+    while y <= y1:
+        x = x0 + (pitch / 2 if row % 2 else 0)
+        while x <= x1:
+            cell = regular(x, y, r, 6, 30)
+            if region.contains(cell):
+                cells.append(cell)
+            x += pitch
+        y += pitch * math.sqrt(3) / 2
+        row += 1
+    return unary_union(cells)
 
 
-def mine_cryo():
-    """Cryo mines: a snowflake."""
-    return mine_with(snowflake(), 31)
+def mine_round(top):
+    """The round mines (inferno, toxic gas, stun), seen from above: a domed disc with its rim, the
+    carrying handle looping out at the front left, and the top's pattern cut in."""
+    cx, cy = 35, 29
+    disc = circ(cx, cy, 26)
+    rim = circ(cx, cy, 20.5).difference(circ(cx, cy, 18.9))
+    loop = circ(cx, cy, 33).difference(circ(cx, cy, 28.6))
+    handle = loop.intersection(Polygon([(cx, cy), (cx - 40, cy + 6), (cx - 26, cy + 40), (cx + 2, cy + 40)]))
+    feet = unary_union([stroke([(cx + 26 * math.cos(math.radians(a)), cy + 26 * math.sin(math.radians(a))),
+                                (cx + 31 * math.cos(math.radians(a)), cy + 31 * math.sin(math.radians(a)))], 3.4) for a in (95, 165)])
+    return unary_union([disc.difference(rim).difference(top), handle, feet])
 
 
 def mine_inferno():
-    """Inferno mines: a flame."""
-    return mine_with(flame(), 28)
-
-
-def mine_stun():
-    """Stun mines (EM): a magnet, as on the EM weapons."""
-    return mine_with(badge_em(), 26)
+    """Inferno mines: the round mine, a ring of vents round a long port on top."""
+    vents = unary_union([circ(35 + 11.5 * math.cos(math.radians(a)), 29 + 11.5 * math.sin(math.radians(a)), 2.4) for a in range(0, 360, 60)])
+    port = affinity.scale(circ(35, 29, 1), 5.5, 3.2)
+    return mine_round(unary_union([vents, port]))
 
 
 def mine_toxic():
-    """Toxic gas mines: three lobes, like a hazard sign."""
-    return mine_with(trefoil(32, 32, 16), 31)
+    """Toxic gas mines: the round mine, a gas port in the middle with a curved slot beside it."""
+    port = circ(35, 29, 6.5).difference(circ(35, 29, 4.2)).union(circ(35, 29, 2))
+    slot = stroke(arc_pts(35, 29, 12.5, 150, 250), 3.2)
+    return mine_round(unary_union([port, slot]))
+
+
+def mine_stun():
+    """Stun mines (EM): the round mine with a magnet cut in, as on the EM weapons."""
+    return mine_round(emblem(badge_em(), 17, 35, 29))
+
+
+def mine_octagon(top):
+    """The eight-sided mines (fragmentation, Tesla pylon), from above: a flat octagon with four clamps
+    at its corners and a raised top plate."""
+    body = smooth(regular(32, 32, 26, 8, 22.5), 1.5)
+    clamps = unary_union([affinity.rotate(rbox(29, 1.5, 35, 9, 1.5), a, origin=(32, 32)) for a in (45, 135, 225, 315)])
+    plate = smooth(regular(32, 32, 19.5, 8, 22.5), 1.0)
+    gap = plate.buffer(1.6).difference(plate)
+    return unary_union([body, clamps]).difference(gap).difference(top.intersection(plate))
+
+
+def mine_frag():
+    """Fragmentation mines: the eight-sided mine, a diamond lattice on its plate, a button in the middle."""
+    lines = unary_union([affinity.rotate(box(-10, y, 74, y + 1.5), a, origin=(32, 32)) for a in (45, -45) for y in range(5, 64, 7)])
+    button = circ(32, 32, 5.5)
+    return mine_octagon(lines.difference(button).union(button.difference(circ(32, 32, 3.8))))
 
 
 def tesla_pylon():
-    """Tesla pylons: a coil tower with a ring on top."""
-    base = rbox(15, 55, 49, 61, 2)
-    column = Polygon([(24, 55), (40, 55), (36, 22), (28, 22)]).difference(
-        unary_union([box(20, y, 44, y + 1.8) for y in (30, 37, 44)]))
-    torus = affinity.scale(circ(32, 15, 1), 17, 7).difference(affinity.scale(circ(32, 15, 1), 9, 3))
-    sparks = unary_union([stroke([(9, 12), (5, 19), (10, 21), (5, 28)], 2.2), stroke([(55, 12), (59, 19), (54, 21), (59, 28)], 2.2)])
-    return unary_union([base, column, torus, sparks])
+    """Tesla pylons: the eight-sided mine with a coil of rings on its plate."""
+    rings = unary_union([circ(32, 32, r + 0.8).difference(circ(32, 32, r - 0.8)) for r in (6, 10.5, 15)])
+    return mine_octagon(rings)
+
+
+def mine_cryo():
+    """Cryo mines: a rounded triangle with a stud at each corner and a honeycomb on top."""
+    tri = Polygon([(4, 9), (60, 9), (32, 58)])
+    body = tri.buffer(4, quad_segs=R).buffer(-4, quad_segs=R)
+    inner = Polygon([(16, 15), (48, 15), (32, 43)]).buffer(2, quad_segs=R)
+    rim = inner.buffer(1.6).difference(inner)
+    cells = hex_holes(inner.buffer(-0.5), 3.3, 7.6)
+    studs = unary_union([circ(x, y, 3.6).difference(circ(x, y, 1.6)) for x, y in ((9.5, 12.5), (54.5, 12.5), (32, 51.5))])
+    holes = unary_union([circ(x, y, 4.8) for x, y in ((9.5, 12.5), (54.5, 12.5), (32, 51.5))])
+    return body.difference(rim).difference(cells).difference(holes).union(studs)
 
 
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
