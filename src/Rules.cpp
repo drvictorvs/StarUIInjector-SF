@@ -80,6 +80,10 @@ namespace SUII::Rules
 		};
 
 		std::vector<VariantRule>  g_variantRules;
+		// Variants made of a "next" line's icon and the color of the line after it the item meets, by
+		// the two lines' ids; made once each, kept for the session (entries keep pointers to them).
+		std::map<std::pair<std::string, std::string>, Variant> g_composed;
+		std::mutex                                             g_composedLock;
 		std::vector<NameIconRule> g_nameIconRules;
 		bool                      g_wantsQuest{ false };
 		std::size_t               g_istSkipped{ 0 };  // rules left out: only IconSortingTags' icons, with bIconSortingTags = 0
@@ -481,6 +485,12 @@ namespace SUII::Rules
 			rule.variant.iconClasses = IconClasses(parts[0]);
 			if (parts.size() > 1 && Lower(parts[1]) == "damage") {
 				rule.variant.damageColor = true;
+			} else if (parts.size() > 1 && Lower(parts[1]) == "next") {
+				rule.variant.colorNext = true;
+				if (rule.variant.iconClasses.empty()) {
+					REX::WARN("{}: \"{} = {}\": next takes a color from the next line, but this line gives no icon", a_source, a_key, a_value);
+					return;
+				}
 			} else if (parts.size() > 1 && !parts[1].empty()) {
 				rule.variant.color = ParseColor(parts[1]);
 				if (!rule.variant.color) {
@@ -499,7 +509,7 @@ namespace SUII::Rules
 			// StarUI's sidebar) for each tag they come from.
 			const auto same = std::ranges::find_if(g_variantRules, [&](const VariantRule& a_other) {
 				return a_other.variant.iconClasses == rule.variant.iconClasses && a_other.variant.color == rule.variant.color &&
-				       a_other.variant.damageColor == rule.variant.damageColor;
+				       a_other.variant.damageColor == rule.variant.damageColor && a_other.variant.colorNext == rule.variant.colorNext;
 			});
 			rule.variant.id = same != g_variantRules.end() ? same->variant.id : "v" + std::to_string(g_variantRules.size() + 1);
 			rule.variant.text = a_key;
@@ -801,6 +811,10 @@ namespace SUII::Rules
 		g_patterns.clear();
 		g_colors.clear();
 		g_variantRules.clear();
+		{
+			const std::scoped_lock lock(g_composedLock);
+			g_composed.clear();
+		}
 		g_nameIconRules.clear();
 		g_damageColors.clear();
 		{
@@ -1080,20 +1094,43 @@ namespace SUII::Rules
 		if (g_variantRules.empty() || a_entry.tag.empty()) {
 			return nullptr;
 		}
-		const auto  tag = Lower(a_entry.tag);
-		const auto* facts = static_cast<const Facts*>(nullptr);
+		const auto     tag = Lower(a_entry.tag);
+		const auto*    facts = static_cast<const Facts*>(nullptr);
+		const Variant* icon = nullptr;  // a "next" line the item meets: its icon, the color of a line below
 		for (const auto& rule : g_variantRules) {
 			if (std::ranges::none_of(rule.tagGlobs, [&](const std::string& a_glob) { return GlobMatch(a_glob, tag); })) {
 				continue;
 			}
+			if (icon && rule.variant.colorNext) {
+				continue;  // the icon is chosen; only a line with a color counts now
+			}
 			if (!facts) {
 				facts = &FactsFor(a_entry.formID);
 			}
-			if (MeetsAll(rule.conditions, a_entry, *facts)) {
+			if (!MeetsAll(rule.conditions, a_entry, *facts)) {
+				continue;
+			}
+			if (!icon && rule.variant.colorNext) {
+				icon = &rule.variant;
+				continue;
+			}
+			if (!icon) {
 				return &rule.variant;
 			}
+			const std::scoped_lock lock(g_composedLock);
+			auto [it, added] = g_composed.try_emplace({ icon->id, rule.variant.id });
+			if (added) {
+				auto& variant = it->second;
+				variant.id = icon->id + rule.variant.id;
+				variant.iconClasses = icon->iconClasses;
+				variant.color = rule.variant.color;
+				variant.damageColor = rule.variant.damageColor;
+				variant.text = icon->text + " with the color of " + rule.variant.text;
+				variant.source = icon->source;
+			}
+			return &it->second;
 		}
-		return nullptr;
+		return icon;  // no line below with a color: the tag's own
 	}
 
 	std::string NameIcons(const Entry& a_entry, std::size_t a_max, std::uint32_t a_spacing)

@@ -929,6 +929,180 @@ def mine_cryo():
 
 
 # Class name (in the package StarUIInjector) -> builder. Every glyph is clipped to the 64x64 grid.
+# ------------------------------------------------------------------ aid items, after their models in the game
+GAP = 2.2  # a cut between two parts of a model
+
+
+def fit_box(shape, margin=2.0):
+    """Scales and centers a shape into [margin, 64 - margin]."""
+    x0, y0, x1, y1 = shape.bounds
+    s = (64 - 2 * margin) / max(x1 - x0, y1 - y0)
+    shape = affinity.scale(shape, s, s, origin=(0, 0))
+    x0, y0, x1, y1 = shape.bounds
+    return affinity.translate(shape, 32 - (x0 + x1) / 2, 32 - (y0 + y1) / 2)
+
+
+def aid_inhaler():
+    """The chems' inhaler (Amp, Boudicca, Red Trench...): a canister with chamfered corners held in a
+    clip, standing in a body that flares into a mouthpiece with a grille."""
+    canister = Polygon([(25, 7), (28, 3), (40, 3), (43, 7), (43, 27), (25, 27)])
+    clip = rbox(22, 14, 46, 20.5, 1.2).difference(box(25.5, 16.4, 42.5, 18.6))  # a band round the canister
+    body = unary_union([box(24, 29.5, 44, 46),
+                        Polygon([(24, 44), (44, 44), (47.5, 50), (47.5, 58.5), (45, 61), (23, 61), (20.5, 58.5), (20.5, 50)])])
+    molding = stroke([(23, 45.5), (34, 50.5), (45, 45.5)], GAP)
+    grille = rbox(24, 52, 44, 58.5, 1).difference(unary_union([box(33, 51, 35, 60), box(23, 54.3, 45, 56.2)]))
+    return unary_union([canister.difference(box(24, 15, 44, 20)), clip, body.difference(molding).difference(grille)])
+
+
+def pen_horizontal(button=True):
+    """Heart+ and Addichrone: a long flat injector with a button near its tip and a pronged tip."""
+    body = Polygon([(9, 25), (60, 23.5), (62, 25), (62, 37.5), (60, 39), (9, 39.5), (7.5, 38), (7.5, 26.5)]).buffer(0.8, quad_segs=R)
+    seam = box(48, 22, 50.2, 41)  # the end cap
+    groove = stroke([(14, 34.5), (46, 34)], GAP)
+    tip = unary_union([rbox(2.5, 28, 8, 36.5, 1.2), stroke([(-1, 29.5), (3, 29.5)], 1.6, "flat"), stroke([(-1, 35), (3, 35)], 1.6, "flat")])
+    parts = [body.difference(seam).difference(groove), tip]
+    if button:
+        parts.append(rbox(15, 19, 27, 26, 3))
+    return unary_union(parts)
+
+
+def aid_injector_pen():
+    return fit_box(affinity.rotate(pen_horizontal(), -35, origin=(32, 32)))
+
+
+def aid_auto_injector():
+    """Infantry Alpha and Synapse Alpha: a round tube with a collar and a fluted cap at one end."""
+    body = rbox(21.5, 22, 63, 42, 5)
+    seam = box(54, 20, 56.2, 44)
+    collar = rbox(16, 20.5, 19.5, 43.5, 1)
+    neck = box(11.5, 26.5, 17, 37.5)
+    cap = rbox(1, 23, 13.5, 41, 5.5).difference(unary_union([box(0, y, 4.5, y + 2.2) for y in (28.2, 33.6)]))
+    shape = unary_union([body.difference(seam), collar, neck, cap])
+    return fit_box(affinity.rotate(shape, -35, origin=(32, 32)))
+
+
+def aid_med_gun():
+    """Med packs, trauma packs and emergency kits: NeuroDyne's injector gun, seen from its left: the
+    head with its nozzle face, a vial on top at the back, the round hub over the grip, which bends
+    forward at the bottom."""
+    head = unary_union([rbox(9, 9.5, 50, 28.5, 3.5), rbox(18, 6.5, 34, 11, 1.5)])
+    face = box(15.2, 5, 17.4, 30)  # the nozzle face, in front
+    slots = unary_union([box(10.6, y, 13.4, y + 2.2) for y in (13, 18, 23)])
+    split = box(17, 20.6, 40, 22.8)  # where the white top meets the colored bottom
+    vial = rbox(35, 1.5, 54, 7.3, 2.9)
+    hub = circ(47.5, 20, 8.8).difference(circ(47.5, 20, 5.4).difference(circ(47.5, 20, 3.2)))
+    grip = Polygon([(34, 26), (50, 25), (48.5, 31), (46, 53.5), (43.5, 58.5), (39, 61.5), (30, 62), (25.5, 61), (22.5, 57.5),
+                    (22.5, 53.5), (25.5, 50.5), (33.5, 49)]).buffer(1.5, quad_segs=R).buffer(-1.5)
+    seam = stroke([(33, 46.5), (47, 45)], GAP, "flat")
+    return unary_union([head.difference(face).difference(slots).difference(split), vial, hub, grip.difference(seam)])
+
+
+def pouch(picture):
+    """The treatments' foil pouch: sealed bands at the top (with its hang hole) and the bottom, the
+    picture on its label cut out."""
+    bag = Polygon([(12, 3), (52, 3), (52.5, 12), (51, 33), (52.5, 61), (11.5, 61), (13, 33), (11.5, 12)]).buffer(1, quad_segs=R).buffer(-1)
+    hole = unary_union([circ(32, 7.5, 2.3), box(30.8, 3, 33.2, 7.5)])
+    seals = unary_union([box(10, 11.5, 54, 13.7), box(10, 53, 54, 55.2)])
+    return bag.difference(hole).difference(seals).difference(picture)
+
+
+def roll_picture():
+    """A bandage roll lying on its side, its end showing on the right, the loose end running out
+    to the bottom left."""
+    side = rbox(22, 24, 44, 38, 7)
+    end = Polygon([(37 + 4.2 * math.cos(t / 12 * math.pi), 31 + 7 * math.sin(t / 12 * math.pi)) for t in range(24)])
+    spiral = end.buffer(-1.6).difference(end.buffer(-3.8)).union(end.buffer(-5.4))  # the layers seen on the end
+    strip = Polygon([(23, 33), (31, 37.5), (25, 47), (15, 44)])
+    return unary_union([side, strip]).difference(spiral)
+
+
+def syringe_picture():
+    barrel = rbox(24, 27, 42, 35, 1.2)
+    plunger = unary_union([box(42, 29.5, 49, 32.5), box(48.5, 26, 51, 36)])
+    needle = unary_union([Polygon([(24, 28.5), (19, 30.5), (19, 31.5), (24, 33.5)]), stroke([(19, 31), (12, 31)], 1.4, "flat")])
+    flange = box(40.5, 25, 42.5, 37)
+    return affinity.rotate(unary_union([barrel, plunger, needle, flange]), -40, origin=(32, 31))
+
+
+def inhaler_picture():
+    can = rbox(33, 17, 41, 34, 1.5)
+    mouth = Polygon([(31, 33), (43, 33), (43, 44), (22, 44), (21, 40), (31, 38)])
+    return affinity.rotate(unary_union([can, mouth]), 12, origin=(32, 31))
+
+
+def spray_picture():
+    bottle = rbox(26, 28, 38, 47, 3)
+    neck = box(29, 23.5, 35, 28.5)
+    head = unary_union([rbox(27.5, 18, 36.5, 24, 1.5), Polygon([(28, 19), (18, 17.5), (18, 20.5), (28, 22.5)])])
+    return unary_union([bottle, neck, head])
+
+
+def pen_picture():
+    return affinity.rotate(affinity.scale(pen_horizontal(button=False), 0.42, 0.55, origin=(32, 32)), 40, origin=(32, 32))
+
+
+def aid_pouch_bandage():
+    return pouch(roll_picture())
+
+
+def aid_pouch_syringe():
+    return pouch(syringe_picture())
+
+
+def aid_pouch_inhaler():
+    return pouch(inhaler_picture())
+
+
+def aid_pouch_spray():
+    return pouch(spray_picture())
+
+
+def aid_pouch_pen():
+    return pouch(pen_picture().buffer(0.6))
+
+
+def aid_pill_bottle():
+    """Hippolyta and CQB-X: a pill bottle with a ribbed cap and a label with a round logo."""
+    cap = rbox(15, 3, 49, 18, 2.5).difference(unary_union([box(x, 5.5, x + 1.8, 15.5) for x in (19.5, 25, 30.5, 36, 41.5)]))
+    body = rbox(16.5, 20.2, 47.5, 61, 4)
+    label = unary_union([box(15, 27, 49, 29), box(15, 52, 49, 54)])
+    logo = circ(32, 40.5, 5.5).difference(circ(32, 40.5, 3.2))
+    return unary_union([cap, body.difference(label).difference(logo)])
+
+
+def aid_aurora_vial():
+    """Aurora: a vial with dark caps and a window onto the crystals on their holder, a round button
+    below."""
+    top = rbox(21, 2.5, 43, 11.5, 3)
+    rails = unary_union([box(21.5, 11, 24.5, 31), box(39.5, 11, 42.5, 31)])
+    holder = unary_union([box(27, 13.5, 37, 19.5), Polygon([(25.5, 19.5), (38.5, 19.5), (37, 21), (27, 21)])])
+    crystals = Polygon([(26.5, 23), (37.5, 23), (38.5, 28.5), (25.5, 28.5)]).buffer(1, quad_segs=R)
+    lower = rbox(21, 32, 43, 55.5, 1.5).difference(circ(32, 46, 3.8))
+    base = rbox(22, 57.5, 42, 61.5, 2)
+    return unary_union([top, rails, holder, crystals, lower, base])
+
+
+def aid_whiteout():
+    """Whiteout: a tapering vial under a little peaked cap, a collar with two blades, and a ribbed base."""
+    peak = Polygon([(32, 2), (27, 6.5), (37, 6.5)])
+    tube = rbox(29, 7.5, 35, 21, 1.5)
+    shoulder = Polygon([(29, 20), (35, 20), (40, 30), (40, 37), (24, 37), (24, 30)])
+    collar = box(23, 39, 41, 43)
+    blades = unary_union([Polygon([(23, 40), (4, 42), (2, 40), (4, 43.5), (23, 44)]), Polygon([(41, 40), (60, 42), (62, 40), (60, 43.5), (41, 44)])])
+    base = rbox(23.5, 45.5, 40.5, 62, 2).difference(unary_union([box(25.5, y, 38.5, y + 1.8) for y in (51, 55, 59)]))
+    return unary_union([peak, tube, shoulder, collar, blades, base])
+
+
+def aid_stim():
+    """Battlestim and Reconstim: a capsule with ringed ends, a domed button on top, a curved lip under
+    its front and a short stem below."""
+    body = rbox(5, 24, 59, 38.5, 7.25).difference(unary_union([box(13.5, 22, 15.7, 41), box(48.3, 22, 50.5, 41)]))
+    button = Polygon([(23.5, 22), (24.5, 17.5), (28, 15), (36, 15), (39.5, 17.5), (40.5, 22)])
+    lip = Polygon([(9, 40.5), (35, 40.5), (37.5, 43), (35, 46.5), (17, 46.5), (11, 44)]).buffer(1, quad_segs=R)
+    stem = rbox(29, 40.5, 45, 53, 2.5)
+    return fit_box(unary_union([body, button, stem.difference(lip.buffer(GAP)), lip]))
+
+
 GLYPHS = {
     "FuelCan": fuel_can,
     "FuelCanEmpty": fuel_can_empty,
@@ -1004,6 +1178,19 @@ GLYPHS.update({
     "MineStun": mine_stun,
     "MineToxic": mine_toxic,
     "TeslaPylon": tesla_pylon,
+    "AidInhaler": aid_inhaler,
+    "AidInjectorPen": aid_injector_pen,
+    "AidAutoInjector": aid_auto_injector,
+    "AidMedGun": aid_med_gun,
+    "AidPouchBandage": aid_pouch_bandage,
+    "AidPouchSyringe": aid_pouch_syringe,
+    "AidPouchInhaler": aid_pouch_inhaler,
+    "AidPouchSpray": aid_pouch_spray,
+    "AidPouchPen": aid_pouch_pen,
+    "AidPillBottle": aid_pill_bottle,
+    "AidAuroraVial": aid_aurora_vial,
+    "AidWhiteout": aid_whiteout,
+    "AidStim": aid_stim,
 })
 
 

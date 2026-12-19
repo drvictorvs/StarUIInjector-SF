@@ -108,13 +108,15 @@ namespace SUII::Rules
 
 	// [Variants]: "tag | tag + condition & condition = icon class [| fallback ...], RRGGBB" gives
 	// items with one of those tags that meet the conditions a copy of the tag with another icon and/or
-	// color.
+	// color. The color "next" takes the color (and only the color) of the next line below that the
+	// item meets: one line for the icon, another for the color.
 	struct Variant
 	{
 		std::string                  id;           // "v3", unique in the session
 		std::vector<std::string>     iconClasses;  // empty: the tag's own icon
 		std::optional<std::uint32_t> color;        // empty: the tag's own color
 		bool                         damageColor{ false };  // "damage" for the color: [DamageColors]' color for the item's damage
+		bool                         colorNext{ false };    // "next" for the color: the next matching line's color
 		std::string                  text;         // the rule as written, for the log
 		std::string                  source;
 	};
