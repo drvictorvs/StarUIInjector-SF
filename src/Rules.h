@@ -26,6 +26,11 @@
 //   ; name pattern = RRGGBB[, record types]
 //   UC * = 4C8DF0, ARMO
 //
+//   [ItemColors]
+//   ; Plugin.esm|local FormID = RRGGBB: one item's color, before any [Colors] or [NameColors] rule.
+//   ; UserColors.ini, which the color picker writes, comes before every other file's.
+//   Starfield.esm|2B559C = DC2840
+//
 // StarUI's icons are written Tags.X, Cats.X, Icon.X or Rarity.X (StarUI's package, M8r.Starfield.Gfx,
 // goes in front); any other class is written in full, such as StarUIInjector.Pants from the plugin's
 // icon library. The first class that exists in the menu is used.
@@ -52,8 +57,20 @@ namespace SUII::Rules
 	// The tag for a base form, or nullptr. EditorID matches are worked out once per form and kept.
 	const std::string* TagFor(std::uint32_t a_formID);
 
-	// The color for a base form, if a [Colors] or [NameColors] rule names it. Worked out once per form.
+	// The color for a base form: the user's (UserColors.ini), else an [ItemColors] line's, else the
+	// first [Colors] or [NameColors] rule's. Pattern matches are worked out once per form.
 	std::optional<std::uint32_t> ColorFor(std::uint32_t a_formID);
+
+	// The color for a base form without the user's: the rule files' alone.
+	std::optional<std::uint32_t> RuleColorFor(std::uint32_t a_formID);
+
+	// The color the user picked for a base form (UserColors.ini), if any.
+	std::optional<std::uint32_t> UserColor(std::uint32_t a_formID);
+
+	// Sets the user's color for a base form (nullopt: removes it) and rewrites UserColors.ini. False
+	// when the form can't be written there (one made during the game) or the file can't be written;
+	// the color lasts for the game session either way.
+	bool SetUserColor(std::uint32_t a_formID, std::optional<std::uint32_t> a_color);
 
 	// The form's EditorID, or "".
 	std::string EditorID(std::uint32_t a_formID);

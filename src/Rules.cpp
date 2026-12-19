@@ -105,6 +105,23 @@ namespace SUII::Rules
 		std::unordered_map<std::string, Plugin>          g_plugins;  // lower-case file name -> place in the load order
 		std::unordered_map<std::uint32_t, std::string>   g_full, g_medium, g_small;
 
+		// [ItemColors]. The user's file (the color picker's) is kept line by line, items of plugins that
+		// aren't loaded included, so the plugin can write it back whole.
+		constexpr auto kUserFile = "UserColors.ini";
+
+		struct UserLine
+		{
+			std::string   plugin;  // as written, or as the load order spells it
+			std::uint32_t local{ 0 };
+			std::uint32_t color{ 0 };
+			std::string   note;  // the item's name, after the ;
+		};
+
+		std::vector<UserLine>                            g_userFile;
+		std::unordered_map<std::uint32_t, std::uint32_t> g_userColors;  // FormID -> the user's color
+		std::unordered_map<std::uint32_t, std::uint32_t> g_itemColors;  // FormID -> the other files' [ItemColors]
+		std::mutex                                       g_userLock;
+
 		void ReadLoadOrder()
 		{
 			auto* data = RE::TESDataHandler::GetSingleton();
@@ -687,6 +704,94 @@ namespace SUII::Rules
 			REX::INFO("{}: {}|{:X} = {:08X} (form type {}{}{}) -> \"{}\"", a_source, it->second.name, *local, id,
 				static_cast<std::uint32_t>(form->GetFormType()), editorID && *editorID ? ", " : "", editorID ? editorID : "", a_tag);
 		}
+
+		// "Plugin.esm|FormID = RRGGBB" in [ItemColors]; a_note is the line's comment.
+		void AddItemColor(const std::string& a_key, const std::string& a_value, const std::string& a_note, const std::string& a_source,
+			std::unordered_set<std::string>& a_missingPlugins)
+		{
+			const auto bar = a_key.rfind('|');
+			const auto color = ParseColor(a_value);
+			const auto local = bar == std::string::npos ? std::nullopt : ParseHex(Trim(std::string_view(a_key).substr(bar + 1)));
+			if (!color || !local) {
+				REX::WARN("{}: \"{} = {}\" is not Plugin.esm|FormID = RRGGBB", a_source, a_key, a_value);
+				return;
+			}
+			const auto pluginName = Trim(std::string_view(a_key).substr(0, bar));
+			const bool user = Lower(a_source) == Lower(kUserFile);
+			if (user) {
+				std::erase_if(g_userFile, [&](const UserLine& a_line) { return a_line.local == *local && Lower(a_line.plugin) == Lower(pluginName); });
+				g_userFile.push_back({ pluginName, *local, *color, a_note });
+			}
+			const auto it = g_plugins.find(Lower(pluginName));
+			if (it == g_plugins.end()) {
+				if (a_missingPlugins.insert(Lower(pluginName)).second) {
+					REX::INFO("{}: {} isn't loaded; its items are skipped", a_source, pluginName);
+				}
+				return;
+			}
+			const auto id = RuntimeID(it->second, *local);
+			if (!RE::TESForm::LookupByID(id)) {
+				REX::WARN("{}: {}|{:X} is {:08X} in this load order, but there is no such form", a_source, it->second.name, *local, id);
+				return;
+			}
+			(user ? g_userColors : g_itemColors)[id] = *color;
+			if (Settings::Get().debugLog) {
+				REX::INFO("{}: {}|{:X} = {:08X} -> color {:06X}", a_source, it->second.name, *local, id, *color);
+			}
+		}
+
+		// The plugin and local FormID of a runtime FormID; nullopt for a form made during the game.
+		std::optional<std::pair<std::string, std::uint32_t>> PluginOf(std::uint32_t a_formID)
+		{
+			const auto top = a_formID >> 24;
+			if (top == 0xFF) {
+				return std::nullopt;
+			}
+			const std::unordered_map<std::uint32_t, std::string>* table = &g_full;
+			std::uint32_t index = top;
+			std::uint32_t local = a_formID & 0xFFFFFF;
+			if (top == 0xFE) {
+				table = &g_small;
+				index = (a_formID >> 12) & 0xFFF;
+				local = a_formID & 0xFFF;
+			} else if (top == 0xFD) {
+				table = &g_medium;
+				index = (a_formID >> 16) & 0xFF;
+				local = a_formID & 0xFFFF;
+			}
+			const auto it = table->find(index);
+			if (it == table->end()) {
+				return std::nullopt;
+			}
+			return std::pair{ it->second, local };
+		}
+
+		bool WriteUserFile(const std::vector<UserLine>& a_lines)
+		{
+			const auto path = std::filesystem::path("Data/SFSE/Plugins/StarUIInjector") / kUserFile;
+			std::string text =
+				"; StarUI Injector SF: the icon colors picked in game (the color picker's key, F3 unless\n"
+				"; iColorPickerKey in StarUIInjectorSF.ini says otherwise, over an item in a StarUI menu).\n"
+				"; Plugin|local FormID = RRGGBB ; the item's name. These colors come before the rule files'.\n"
+				"; The plugin rewrites this file each time a color is picked.\n"
+				"\n"
+				"[ItemColors]\n";
+			for (const auto& line : a_lines) {
+				text += std::format("{}|{:X} = {:06X}", line.plugin, line.local, line.color);
+				if (!line.note.empty()) {
+					text += " ; " + line.note;
+				}
+				text += "\n";
+			}
+			std::error_code ec;
+			std::filesystem::create_directories(path.parent_path(), ec);
+			std::ofstream file(path, std::ios::binary | std::ios::trunc);
+			if (!file || !file.write(text.data(), static_cast<std::streamsize>(text.size()))) {
+				REX::ERROR("Could not write {}", path.string());
+				return false;
+			}
+			return true;
+		}
 	}
 
 	void Load()
@@ -698,6 +803,12 @@ namespace SUII::Rules
 		g_variantRules.clear();
 		g_nameIconRules.clear();
 		g_damageColors.clear();
+		{
+			const std::scoped_lock lock(g_userLock);
+			g_userFile.clear();
+			g_userColors.clear();
+			g_itemColors.clear();
+		}
 		g_wantsQuest = false;
 		g_istSkipped = 0;
 		g_facts.clear();
@@ -744,7 +855,7 @@ namespace SUII::Rules
 		// Two passes: every [Tags] first, so an item may use a tag from any file.
 		struct Line
 		{
-			std::string section, key, value, source;
+			std::string section, key, value, source, note;
 		};
 		std::vector<Line> lines;
 		for (const auto& path : files) {
@@ -758,7 +869,9 @@ namespace SUII::Rules
 			std::string line;
 			while (std::getline(file, line)) {
 				// Only ; starts a comment here, so a color may be written #RRGGBB.
+				std::string note;
 				if (const auto comment = line.find(';'); comment != std::string::npos) {
+					note = Trim(std::string_view(line).substr(comment + 1));
 					line.erase(comment);
 				}
 				line = Trim(line);
@@ -774,7 +887,8 @@ namespace SUII::Rules
 					REX::WARN("{}: \"{}\" has no =", source, line);
 					continue;
 				}
-				lines.push_back({ section, Trim(std::string_view(line).substr(0, eq)), Trim(std::string_view(line).substr(eq + 1)), source });
+				lines.push_back({ section, Trim(std::string_view(line).substr(0, eq)), Trim(std::string_view(line).substr(eq + 1)), source,
+					std::move(note) });
 			}
 		}
 		for (const auto& line : lines) {
@@ -796,14 +910,21 @@ namespace SUII::Rules
 				AddNameIcon(line.key, line.value, line.source);
 			} else if (line.section == "damagecolors") {
 				AddDamageColor(line.key, line.value, line.source);
+			} else if (line.section == "itemcolors") {
+				const std::scoped_lock lock(g_userLock);
+				AddItemColor(line.key, line.value, line.note, line.source, missingPlugins);
 			} else if (line.section != "tags") {
-				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [Variants], [NameIcons] and "
-						  "[DamageColors]",
+				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [ItemColors], [Variants], "
+						  "[NameIcons] and [DamageColors]",
 					line.source, line.key);
 			}
 		}
-		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns, {} variants, {} name icons", files.size(),
-			g_tags.size(), g_items.size(), g_patterns.size(), g_colors.size(), g_variantRules.size(), g_nameIconRules.size());
+		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns, {} item colors, {} variants, {} name icons",
+			files.size(), g_tags.size(), g_items.size(), g_patterns.size(), g_colors.size(), g_itemColors.size(), g_variantRules.size(),
+			g_nameIconRules.size());
+		if (!g_userFile.empty()) {
+			REX::INFO("{}: {} colors picked in game ({} for items in this load order)", kUserFile, g_userFile.size(), g_userColors.size());
+		}
 		if (g_istSkipped) {
 			REX::INFO("{} rules with only IconSortingTags' icons left out (bIconSortingTags = 0)", g_istSkipped);
 		}
@@ -860,8 +981,65 @@ namespace SUII::Rules
 		return std::nullopt;
 	}
 
+	std::optional<std::uint32_t> UserColor(std::uint32_t a_formID)
+	{
+		const std::scoped_lock lock(g_userLock);
+		if (const auto it = g_userColors.find(a_formID); it != g_userColors.end()) {
+			return it->second;
+		}
+		return std::nullopt;
+	}
+
 	std::optional<std::uint32_t> ColorFor(std::uint32_t a_formID)
 	{
+		if (const auto color = UserColor(a_formID)) {
+			return color;
+		}
+		return RuleColorFor(a_formID);
+	}
+
+	bool SetUserColor(std::uint32_t a_formID, std::optional<std::uint32_t> a_color)
+	{
+		const auto            where = PluginOf(a_formID);
+		const auto            name = Name(a_formID);
+		std::vector<UserLine> lines;
+		{
+			const std::scoped_lock lock(g_userLock);
+			if (a_color) {
+				g_userColors[a_formID] = *a_color;
+			} else {
+				g_userColors.erase(a_formID);
+			}
+			if (!where) {
+				REX::WARN("{:08X} (\"{}\") was made during the game, so its color can't be saved; it lasts until the game is closed", a_formID, name);
+				return false;
+			}
+			const auto line = std::ranges::find_if(g_userFile, [&](const UserLine& a_line) {
+				return a_line.local == where->second && Lower(a_line.plugin) == Lower(where->first);
+			});
+			if (!a_color) {
+				if (line != g_userFile.end()) {
+					g_userFile.erase(line);
+				}
+			} else if (line != g_userFile.end()) {
+				line->color = *a_color;
+				line->note = name;
+			} else {
+				g_userFile.push_back({ where->first, where->second, *a_color, name });
+			}
+			lines = g_userFile;
+		}
+		return WriteUserFile(lines);
+	}
+
+	std::optional<std::uint32_t> RuleColorFor(std::uint32_t a_formID)
+	{
+		{
+			const std::scoped_lock lock(g_userLock);
+			if (const auto it = g_itemColors.find(a_formID); it != g_itemColors.end()) {
+				return it->second;
+			}
+		}
 		if (g_colors.empty()) {
 			return std::nullopt;
 		}
@@ -891,7 +1069,11 @@ namespace SUII::Rules
 		return name ? name : "";
 	}
 
-	std::size_t ColorCount() { return g_colors.size(); }
+	std::size_t ColorCount()
+	{
+		const std::scoped_lock lock(g_userLock);
+		return g_colors.size() + g_itemColors.size() + g_userColors.size();
+	}
 
 	const Variant* VariantFor(const Entry& a_entry)
 	{

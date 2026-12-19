@@ -2,7 +2,7 @@
 
 An SFSE plugin for Starfield that gives items their own icons in [StarUI Inventory](https://www.nexusmods.com/starfield/mods/773), from rule files, the way Inventory Interface Information Injector does for SkyUI in Skyrim.
 
-StarUI Inventory picks each item's icon from a tag. It knows the tags of the game's own items by their FormIDs; items from other mods get the icon of their category (the aid cross, the pistol, the note). This plugin reads rule files that give items tags, by plugin and FormID, by EditorID pattern or by name pattern, and sets those tags in StarUI's inventory, container and barter menus while they are open. Rules can also color items' icons, such as apparel in its faction's color. Tags can use StarUI's icons or icons from icon libraries the plugin loads into StarUI's menus (it comes with one). It replaces none of StarUI's files, so StarUI can update without anything to rebuild.
+StarUI Inventory picks each item's icon from a tag. It knows the tags of the game's own items by their FormIDs; items from other mods get the icon of their category (the aid cross, the pistol, the note). This plugin reads rule files that give items tags, by plugin and FormID, by EditorID pattern or by name pattern, and sets those tags in StarUI's inventory, container and barter menus while they are open. Rules can also color items' icons, such as apparel in its faction's color, and a key in the menu (F3) picks a color for the item under the cursor. Tags can use StarUI's icons or icons from icon libraries the plugin loads into StarUI's menus (it comes with one). It replaces none of StarUI's files, so StarUI can update without anything to rebuild.
 
 Status: early (0.x), being tested in game. It also logs what StarUI shows for every item (see `bProbeLog`).
 
@@ -10,7 +10,7 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106), [Address Library 
 
 ## Rule files
 
-Every `.ini` file in `Data\SFSE\Plugins\StarUIInjector` is read when the game has loaded its data, in name order. A rule file has up to eight sections:
+Every `.ini` file in `Data\SFSE\Plugins\StarUIInjector` is read when the game has loaded its data, in name order. A rule file has up to nine sections:
 
 ```ini
 [Tags]
@@ -38,6 +38,10 @@ Backpack (*) = backpack
 ; name pattern = RRGGBB[, record types]
 UC * = 4C8DF0, ARMO
 
+[ItemColors]
+; Plugin|FormID = RRGGBB
+Starfield.esm|2B559C = DC2840
+
 [Variants]
 ; tag + condition & condition ... = icon class [| fallback ...], RRGGBB (or damage)
 pistol + damage:energy = StarUIInjector.PistolEnergy | Tags.Pistol, damage
@@ -56,6 +60,7 @@ effect:FortifyCarryWeight* = U+F489, E8B040
 - **EditorIDs:** a pattern for the EditorID of the item's base form (the item, such as the ARMO record, not its parts): `*` stands for any run of characters, `?` for any one; case doesn't matter; the pattern must match the whole EditorID, so `*Glasses_*` matches EditorIDs that contain `Glasses_` anywhere. An item with an `[Items]` rule keeps it; otherwise the first `[EditorIDs]` or `[Names]` pattern that matches, in file and line order, gives the tag, so narrower patterns go first. After the tag, a pattern can name record types (`ARMO`, `WEAP`, `ALCH`, `MISC`, `BOOK`, `AMMO`, `KEYM` and so on, separated by spaces), and then only items of those types match it: `* Belt = belt, ARMO`. The probe log shows each item's EditorID.
 - **Names:** a pattern, written the same way, for the name of the item's base form, in the game's language (without the prefixes of modded items, such as "Calibrated").
 - **Colors** and **NameColors:** the color of the item's icon, by EditorID or name pattern, optionally only for some record types. The color goes with whatever tag the item ends up with, a rule's or StarUI's own, so `*Crimson* = DC2840, ARMO` turns a Crimson Fleet spacesuit's spacesuit icon crimson, and a Modular Outfit System top's shirt icon. The first `[Colors]` or `[NameColors]` pattern that matches, in file and line order, gives the color. StarUI keeps one color per tag, so the plugin gives such an item a copy of its tag in the new color (`shirt~DC2840`), which StarUI also shows as a group of its own in the sidebar. Colors need the parser patch (`bPatchStarUIParser`).
+- **ItemColors:** one item's color, by plugin and FormID as in `[Items]`; it comes before every `[Colors]` and `[NameColors]` pattern. The color picker (below) writes the colors you pick to `UserColors.ini` in this section, and those come before any other file's.
 - **Variants:** an icon and/or color of their own for the items with a tag (StarUI's or a rule's; `*` and `?` work here too, and `|` separates several tags, as in `chem|aid + ...`) that meet every condition after the `+`. The first line an item meets wins. Like colors, a variant is a copy of the item's tag (`pistol~v2`), so it is also a group of its own in StarUI's sidebar; lines with the same icon classes and color make the same copy, so their items share a group. For the color, `damage` stands for the color `[DamageColors]` gives the item's damage family (see `damage:` below), so one line colors energy, EM and physical items each their own way; a `[Colors]` or `[NameColors]` color comes first. Needs the parser patch.
 - **DamageColors:** the colors `damage` stands for, by family: `physical`, `energy`, `electric`, `particle`, `em`. A blank color keeps the tag's own; `electric` falls back to `energy`'s.
 - **NameIcons:** small icons after the item's name in StarUI's lists, for the items that meet every condition: one or more characters, written `U+XXXX` (or as themselves), and a color. Every line an item meets adds its icon, in order, up to `iMaxNameIcons`, with `iNameIconSpacing` pixels after each; an icon whose first character is already there is skipped, so two effects of one kind show one icon. The plugin's own rule files use the icons of [IconSortingTags](https://www.nexusmods.com/starfield/mods/312)' fonts (`U+F0E0` to `U+F89C`), so those fonts (its `Interface\fonts_*.gfx`) must be installed; other fonts show other characters, or none. The icons go in `entry._starUI_sName`, which StarUI's rows show (as HTML) instead of the name when it is set; the item card keeps the plain name. Needs the parser patch.
@@ -91,6 +96,16 @@ The plugin comes with rule files for:
 - `QuestItems.ini`: a blue icon after the name of the quest items you carry;
 - `Factions.ini`, which colors apparel by faction, by name and then by EditorID: the United Colonies blue, the Crimson Fleet (and pirates and corsairs) crimson, the Freestar Collective gold, and Ryujin, House Va'ruun, Ecliptic, the Trackers Alliance, the Starborn, Paradiso and mercenaries colors of their own.
 
+## Picking colors in game
+
+In the inventory, container or barter menu, put the cursor over an item and press F3: a small grid opens next to it with the item's icon in eight colors, around its usual color in the middle (marked with a circular arrow). Click a color to give the item that color, or the middle one to give it back its usual color (the rule files', else StarUI's). Clicking anywhere else, or F3 again, closes the grid. The item's icon changes at once, in every list of the menu, and keeps the color from then on.
+
+The colors come from the color schemes of the rule files that come with the plugin, around the grid: crimson (`DC2840`), fire orange (`F08A3C`), energy yellow (`F2C438`), toxic green (`8CD860`), teal (`3EC6C0`), blue (`4C8DF0`), violet (`B07CF0`) and pink (`F08890`). `sColorPalette` sets your own.
+
+Each color picked is saved in `Data\SFSE\Plugins\StarUIInjector\UserColors.ini`, as an `[ItemColors]` line with the item's plugin, FormID and name; the plugin rewrites the file each time. The plugin doesn't ship it: the first color picked creates it (under Mod Organizer, in Overwrite, from where it can be moved to a mod of its own so that updating the plugin never touches it). Items of plugins that aren't loaded keep their lines. An item made during the game (a FormID starting with `FF`) keeps its color until the game is closed, but can't be saved.
+
+The picker works with the mouse; it needs the parser patch (`bPatchStarUIParser`) like the other colors.
+
 ## Icon libraries
 
 Every `.swf` file in `Data\Interface\StarUIInjector` is an icon library: when a menu opens, the plugin loads it into the application domain of StarUI's own icon library, where StarUI looks icon classes up by name. An icon is a class there that StarUI can build like its own: a sprite extending `M8r.Starfield.Gfx.IconBaseAdapt` (for StarUI's 64-unit grid) holding a white shape, which StarUI colors. `tools/icons` builds the plugin's library from shapely silhouettes (`python build_icons.py "<path>/StarUIInjectorSF Icons.swf"`); other mods can ship their own library with classes in a package of their own.
@@ -108,6 +123,7 @@ To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log
 - `bDebugLog` (on by default while the plugin is being tested): log every item the plugin retags and every EditorID pattern match, whether StarUI kept the new tag, and how lists were refreshed.
 - `bIconSortingTags`: 0 leaves IconSortingTags' icons (`StarUIInjector.IST_XXXX`) out of the rule files, so the next class each rule names is used instead (the plugin's own icons, or StarUI's), and writes no library of them; the log says how many icons it took from IconSortingTags' fonts.
 - `bNameIcons`: 0 turns the rule files' name icons off (for a game without IconSortingTags' fonts, say); `iMaxNameIcons` (4) is the most icons after one name, and `iNameIconSpacing` (4) the space after each icon, in pixels.
+- `bColorPicker`: 0 turns the color picker off. `iColorPickerKey` is its key, as a Windows virtual-key code (`0x72`, F3, by default; `0x71` is F2, `0x74` F5 and so on). `sColorPalette` is its colors, `RRGGBB` separated by commas, filling the grid left to right and top to bottom around the middle cell (eight make a 3 by 3 grid; up to 24).
 - `bPatchStarUIParser`: patch StarUI's menu movies in memory as the game loads them, so StarUI's own parser asks the plugin for each item's tag (see "How it works"). `sPatchedMovies` lists the movies by file name; the default is StarUI's six menus (inventory, container and barter, each also in `_lrg`).
 
 The log is `StarUIInjectorSF.log` in `Documents\My Games\Starfield\SFSE\Logs`.
@@ -127,6 +143,10 @@ Without the patch, StarUI tags each entry of a list once, when the list gets its
 It then finds the menu's lists (the game's `BSScrollingContainer` with StarUI's hook object, `mod`) and follows the menu's item data: a menu gets its items through `Shared.AS3.Data.BSUIDataManager.Subscribe(name, handler)` (`PlayerInventoryData` in the inventory, `ContainerInventoryData` and the like in the container and barter menus), and on each update its handler hands the list the new entries, StarUI tags them and the list draws. The plugin subscribes a native function to the same data after the menu has; its function runs right after the menu's, in the same dispatch, before the frame is shown. It sets the rule tags on every item in the menu's data (`PlayerInventoryData.aItems` and the like) and has the list update itself through its public `UpdateContainerRect`, which rebuilds StarUI's subcategory sidebar and redraws the rows, so StarUI's own icons for those items never reach the screen.
 
 As a fallback (if the data can't be followed), for the menu's first fill (before the plugin is set up) and as a safety net, it also checks the entries a list shows (`entryCount`, `GetDataForEntry`; the list's entry arrays are protected, out of a native plugin's reach) when they change and every half second, and if it changes a tag, it has the list update itself through its public `UpdateContainerRect`. This all happens on the thread that advances the menus. In a menu without StarUI's tag table, the plugin does nothing.
+
+### The color picker
+
+The plugin reads the picker's key once a frame (only while the game's window is in front). The item under the cursor is the selected entry of the list under the cursor (`selectedEntry`, which the list sets as the cursor moves over its rows). The grid is built from the plugin with the menu's own classes (`flash.display.Sprite`, drawn through `graphics`) and added on top of the menu, over a nearly transparent sprite that covers the screen and closes it when clicked. Each cell holds the icon StarUI gives the item's tag (`FormTags.getIconByTag`, uncolored), tinted the way StarUI tints its icons (a `ColorTransform` that multiplies white by the color). A click on a cell sets the item's color, saves `UserColors.ini`, puts each of the item's entries back on the tag its copy was made from and tags it again, then has the lists update (`UpdateContainerRect`).
 
 ## Build
 

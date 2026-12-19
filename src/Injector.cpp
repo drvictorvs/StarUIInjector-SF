@@ -5,6 +5,13 @@
 #include "SwfPatch.h"
 #include "Settings.h"
 
+// The picker's key: the keyboard's state, and whether the game's window is in front. CommonLibSF's
+// REX doesn't wrap these, so they're imported the way it imports its own.
+REX_W32_IMPORT(std::int16_t, GetAsyncKeyState, std::int32_t);
+REX_W32_IMPORT(void*, GetForegroundWindow);
+REX_W32_IMPORT(std::uint32_t, GetWindowThreadProcessId, void*, std::uint32_t*);
+REX_W32_IMPORT(std::uint32_t, GetCurrentProcessId);
+
 namespace SUII::Injector
 {
 	namespace
@@ -1027,8 +1034,9 @@ namespace SUII::Injector
 			} else if (Settings::Get().debugLog) {
 				REX::INFO("{}: the plugin answers StarUI's parser (if StarUI is patched to ask)", a_menu.name);
 			}
-			if (Rules::ColorCount() == 0 && Rules::VariantCount() == 0 && (!Settings::Get().nameIcons || Rules::NameIconCount() == 0)) {
-				return;
+			if (Rules::ColorCount() == 0 && Rules::VariantCount() == 0 && (!Settings::Get().nameIcons || Rules::NameIconCount() == 0) &&
+				!Settings::Get().colorPicker) {
+				return;  // nothing for it to do (a color picked later needs it)
 			}
 			Value finish;
 			a_root->CreateFunction(&finish, FinishHandler(), nullptr);
@@ -1066,14 +1074,11 @@ namespace SUII::Injector
 			return { "PlayerContainerInventoryData", "ContainerInventoryData", "ShipInventoryData", "BuyBackContainerInventoryData" };
 		}
 
-		// Tags the menu's items: every entry in the menu's data arrays and the entries the list shows.
-		std::uint32_t TagList(MenuState& a_menu, Root* a_root, Value& a_list, const char* a_when)
+		// Calls a_fn(entry) for every entry of the list's menu: the menu's data arrays (the list's parent
+		// keeps them), then the entries the list shows. Returns how many it looked at.
+		template <class Fn>
+		std::size_t ForEachEntry(Value& a_list, Fn&& a_fn)
 		{
-			Value formTags, table;
-			if (!TagTable(a_root, a_menu, &formTags, &table, nullptr)) {
-				return 0;
-			}
-			TagCounts   counts;
 			std::size_t seen = 0;
 			Value       parent;
 			if (a_list.GetMember("parent", &parent) && parent.IsObject()) {
@@ -1093,22 +1098,34 @@ namespace SUII::Injector
 							break;
 						}
 						++seen;
-						TagEntry(a_menu, a_root, entry, table, counts);
+						a_fn(entry);
 					}
 				}
 			}
 			Value countValue;
 			if (a_list.GetMember("entryCount", &countValue)) {
 				const auto n = UInt(countValue).value_or(0);
-				seen += n;
 				for (std::uint32_t i = 0; i < n; ++i) {
 					const Value index(static_cast<std::int32_t>(i));
 					Value       entry;
 					if (a_list.Invoke("GetDataForEntry", &entry, &index, 1)) {
-						TagEntry(a_menu, a_root, entry, table, counts);
+						++seen;
+						a_fn(entry);
 					}
 				}
 			}
+			return seen;
+		}
+
+		// Tags the menu's items: every entry in the menu's data arrays and the entries the list shows.
+		std::uint32_t TagList(MenuState& a_menu, Root* a_root, Value& a_list, const char* a_when)
+		{
+			Value formTags, table;
+			if (!TagTable(a_root, a_menu, &formTags, &table, nullptr)) {
+				return 0;
+			}
+			TagCounts   counts;
+			const auto  seen = ForEachEntry(a_list, [&](Value& a_entry) { TagEntry(a_menu, a_root, a_entry, table, counts); });
 			if (counts.changed) {
 				REX::INFO("{}: tagged {} entries {} ({} looked at, {} with rules)", a_menu.name, counts.changed, a_when, seen, counts.matched);
 			}
@@ -1312,6 +1329,576 @@ namespace SUII::Injector
 			return changed;
 		}
 
+		// ------------------------------------------------------------------ the color picker
+		// The color picker's key over an item: a small grid of the item's icon in the palette's colors
+		// (Settings::colorPalette, with the item's usual color in the middle), on top of the menu. A click
+		// on a color gives the item that color (Rules::SetUserColor, which saves it to UserColors.ini) and
+		// retags its entries; a click anywhere else, or the key again, closes the grid. Everything is
+		// built with the menu's own display classes, from here: nothing is added to StarUI's movies.
+		constexpr auto   kPickerName = "StarUIInjector_ColorPicker";
+		constexpr double kCellSize = 44.0;
+		constexpr double kCellGap = 4.0;
+		constexpr double kPanelPadding = 6.0;
+		constexpr double kPickerIcon = 26.0;
+
+		// Colors near StarUI's category sidebar.
+		constexpr std::uint32_t kPanelColor = 0x000306;
+		constexpr std::uint32_t kCellColor = 0x252B2F;
+		constexpr std::uint32_t kLineColor = 0x3A4248;
+		constexpr std::uint32_t kMarkColor = 0xAEB6BB;
+		constexpr std::uint32_t kCurrentColor = 0xF0F4F6;
+
+		struct PickerState
+		{
+			const void*                               movie{ nullptr };  // identity only
+			MenuState*                                menu{ nullptr };
+			std::uint32_t                             formID{ 0 };
+			std::vector<std::optional<std::uint32_t>> cells;  // nullopt: the item's usual color (forget the user's)
+		};
+
+		PickerState g_picker;
+
+		enum class PickerAction : std::uintptr_t
+		{
+			kChoose = 1,  // a cell: click
+			kOver,        // a cell: the cursor comes in
+			kOut,         // a cell: the cursor leaves
+			kDismiss      // the rest of the screen: click
+		};
+
+		void Call(Value& a_object, const char* a_method, std::initializer_list<Value> a_args, Value* a_result = nullptr)
+		{
+			const std::vector<Value> args(a_args);
+			a_object.Invoke(a_method, a_result, args.data(), args.size());
+		}
+
+		bool NewSprite(Root* a_root, Value* a_sprite, const char* a_name)
+		{
+			a_root->CreateObject(a_sprite, "flash.display.Sprite");
+			if (!a_sprite->IsDisplayObject()) {
+				return false;
+			}
+			a_sprite->SetMember("name", Value(a_name));
+			return true;
+		}
+
+		// A filled rectangle in a_sprite's graphics.
+		void Fill(Value& a_sprite, std::uint32_t a_color, double a_alpha, double a_x, double a_y, double a_width, double a_height)
+		{
+			Value graphics;
+			if (!a_sprite.GetMember("graphics", &graphics) || !graphics.IsObject()) {
+				return;
+			}
+			Call(graphics, "beginFill", { Value(a_color), Value(a_alpha) });
+			Call(graphics, "drawRect", { Value(a_x), Value(a_y), Value(a_width), Value(a_height) });
+			Call(graphics, "endFill", {});
+		}
+
+		// A rectangle's outline, a_thickness wide, inside the rectangle.
+		void Outline(Value& a_sprite, std::uint32_t a_color, double a_alpha, double a_thickness, double a_x, double a_y, double a_width,
+			double a_height)
+		{
+			Value graphics;
+			if (!a_sprite.GetMember("graphics", &graphics) || !graphics.IsObject()) {
+				return;
+			}
+			const double half = a_thickness / 2;
+			Call(graphics, "lineStyle", { Value(a_thickness), Value(a_color), Value(a_alpha) });
+			Call(graphics, "drawRect", { Value(a_x + half), Value(a_y + half), Value(a_width - a_thickness), Value(a_height - a_thickness) });
+			Call(graphics, "lineStyle", {});
+		}
+
+		// A small circular arrow (reset) in a cell's top right corner: the cell for the item's usual color.
+		void ResetMark(Value& a_cell)
+		{
+			Value graphics;
+			if (!a_cell.GetMember("graphics", &graphics) || !graphics.IsObject()) {
+				return;
+			}
+			const double cx = kCellSize - 7.5, cy = 7.5, r = 3.2;
+			const double k = r * 1.41421356;  // a quarter circle's control point, as quadratic curves draw it
+			Call(graphics, "lineStyle", { Value(1.3), Value(kMarkColor), Value(1.0) });
+			Call(graphics, "moveTo", { Value(cx + r), Value(cy) });
+			Call(graphics, "curveTo", { Value(cx + k * 0.7071), Value(cy + k * 0.7071), Value(cx), Value(cy + r) });
+			Call(graphics, "curveTo", { Value(cx - k * 0.7071), Value(cy + k * 0.7071), Value(cx - r), Value(cy) });
+			Call(graphics, "curveTo", { Value(cx - k * 0.7071), Value(cy - k * 0.7071), Value(cx), Value(cy - r) });
+			Call(graphics, "lineStyle", {});
+			Call(graphics, "beginFill", { Value(kMarkColor), Value(1.0) });
+			Call(graphics, "moveTo", { Value(cx + 2.2), Value(cy - r) });
+			Call(graphics, "lineTo", { Value(cx - 0.6), Value(cy - r - 2.3) });
+			Call(graphics, "lineTo", { Value(cx - 0.6), Value(cy - r + 2.3) });
+			Call(graphics, "endFill", {});
+		}
+
+		// StarUI's way of coloring an icon (Tools.makeColorTransform): white times the color.
+		void Tint(Root* a_root, Value& a_object, std::uint32_t a_color)
+		{
+			const Value args[]{ Value(((a_color >> 16) & 0xFF) / 255.0), Value(((a_color >> 8) & 0xFF) / 255.0), Value((a_color & 0xFF) / 255.0),
+				Value(1.0), Value(0.0), Value(0.0), Value(0.0), Value(0.0) };
+			Value colorTransform, transform;
+			a_root->CreateObject(&colorTransform, "flash.geom.ColorTransform", args, 8);
+			if (colorTransform.IsObject() && a_object.GetMember("transform", &transform) && transform.IsObject()) {
+				transform.SetMember("colorTransform", colorTransform);
+			}
+		}
+
+		struct Box
+		{
+			double x{ 0 }, y{ 0 }, width{ 0 }, height{ 0 };
+		};
+
+		std::optional<Box> BoundsIn(Value& a_object, Value& a_space)
+		{
+			Value rect;
+			if (!a_object.Invoke("getBounds", &rect, &a_space, 1) || !rect.IsObject()) {
+				return std::nullopt;
+			}
+			Value x, y, width, height;
+			rect.GetMember("x", &x);
+			rect.GetMember("y", &y);
+			rect.GetMember("width", &width);
+			rect.GetMember("height", &height);
+			return Box{ Number(x), Number(y), Number(width), Number(height) };
+		}
+
+		double NumberMember(Value& a_object, const char* a_name, double a_default)
+		{
+			Value value;
+			if (!a_object.GetMember(a_name, &value) || !(value.IsNumber() || value.IsInt() || value.IsUInt())) {
+				return a_default;
+			}
+			return Number(value);
+		}
+
+		// Scales an icon (already in a_cell) to fit and centers it.
+		void Center(Value& a_icon, Value& a_cell)
+		{
+			auto box = BoundsIn(a_icon, a_cell);
+			if (!box || box->width <= 0 || box->height <= 0) {
+				return;
+			}
+			const double fit = kCellSize - 14.0;
+			if (box->width > fit || box->height > fit) {
+				const double scale = fit / std::max(box->width, box->height);
+				a_icon.SetMember("scaleX", Value(NumberMember(a_icon, "scaleX", 1.0) * scale));
+				a_icon.SetMember("scaleY", Value(NumberMember(a_icon, "scaleY", 1.0) * scale));
+				box = BoundsIn(a_icon, a_cell);
+				if (!box) {
+					return;
+				}
+			}
+			a_icon.SetMember("x", Value(NumberMember(a_icon, "x", 0.0) + kCellSize / 2 - (box->x + box->width / 2)));
+			a_icon.SetMember("y", Value(NumberMember(a_icon, "y", 0.0) + kCellSize / 2 - (box->y + box->height / 2)));
+		}
+
+		bool Shown(Value a_object)
+		{
+			for (int depth = 0; depth < 32 && a_object.IsDisplayObject(); ++depth) {
+				if (Value visible; a_object.GetMember("visible", &visible) && visible.IsBoolean() && !visible.GetBoolean()) {
+					return false;
+				}
+				Value parent;
+				if (!a_object.GetMember("parent", &parent)) {
+					break;
+				}
+				a_object = parent;
+			}
+			return true;
+		}
+
+		struct Hovered
+		{
+			Value         list;
+			Value         entry;
+			std::uint32_t formID{ 0 };
+			std::string   tag;  // StarUI's tag for it, the item's own copy included
+		};
+
+		// The item under the cursor: the selected entry (the list selects the row under the cursor) of
+		// the item list under the cursor, else of the first item list shown.
+		std::optional<Hovered> HoveredItem(Root* a_root, MenuState& a_menu, Value& a_rootClip)
+		{
+			Value  stage;
+			double stageX = NumberMember(a_rootClip, "mouseX", 0.0), stageY = NumberMember(a_rootClip, "mouseY", 0.0);
+			if (a_rootClip.GetMember("stage", &stage) && stage.IsObject()) {
+				stageX = NumberMember(stage, "mouseX", stageX);
+				stageY = NumberMember(stage, "mouseY", stageY);
+			}
+			const bool             anyItems = std::ranges::any_of(a_menu.lists, [](const ListRef& a_ref) { return a_ref.items; });
+			std::optional<Hovered> fallback;
+			for (const auto& ref : a_menu.lists) {
+				Value list;
+				if ((anyItems && !ref.items) || !Resolve(a_root, ref, &list) || !Shown(list)) {
+					continue;
+				}
+				Value entry, fid, parsed, tag;
+				if (!list.GetMember("selectedEntry", &entry) || !entry.IsObject() || !entry.GetMember("uFormID", &fid) || !UInt(fid) ||
+					!entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject() || !parsed.GetMember("tag", &tag)) {
+					continue;
+				}
+				Hovered     hovered{ list, entry, *UInt(fid), Text(tag) };
+				const Value args[]{ Value(stageX), Value(stageY), Value(false) };
+				Value       hit;
+				if (list.Invoke("hitTestPoint", &hit, args, 3) && hit.IsBoolean() && hit.GetBoolean()) {
+					return hovered;
+				}
+				if (!fallback) {
+					fallback = std::move(hovered);
+				}
+			}
+			return fallback;
+		}
+
+		// The color the item's icon has without the user's: the rule files', else its [Variants] rule's,
+		// else its tag's.
+		std::optional<std::uint32_t> UsualColor(std::uint32_t a_formID, const std::string& a_base, Value& a_entry, Value& a_table)
+		{
+			const auto  info = EntryFor(a_formID, a_base, a_entry);
+			const auto* variant = Rules::VariantFor(info);
+			auto        color = Rules::RuleColorFor(a_formID);
+			if (!color && variant && variant->damageColor) {
+				color = Rules::DamageColor(info.damage);
+			}
+			if (!color && variant && variant->color) {
+				color = variant->color;
+			}
+			if (!color) {
+				Value def, value;
+				if (a_table.GetMember(a_base, &def) && def.IsObject() && def.GetMember("color", &value)) {
+					if (const auto own = UInt(value)) {
+						color = *own & 0xFFFFFF;
+					}
+				}
+			}
+			return color;
+		}
+
+		void ClosePicker(Root* a_root)
+		{
+			Value       rootClip, picker;
+			const Value name(kPickerName);
+			if (a_root && a_root->GetVariable(&rootClip, "root") && rootClip.IsObject() && rootClip.Invoke("getChildByName", &picker, &name, 1) &&
+				picker.IsDisplayObject()) {
+				rootClip.Invoke("removeChild", nullptr, &picker, 1);
+			}
+			g_picker = {};
+		}
+
+		// Back to the tag the entry's own copy was made from (base~...), with its definition, so that
+		// TagEntry makes the copy again with the item's new color.
+		bool ResetTag(Value& a_entry, Value& a_table)
+		{
+			Value parsed, tag;
+			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject() || !parsed.GetMember("tag", &tag)) {
+				return false;
+			}
+			const auto current = Text(tag);
+			const auto tilde = current.find('~');
+			if (tilde == std::string::npos) {
+				return true;
+			}
+			const auto base = current.substr(0, tilde);
+			Value      def;
+			if (!a_table.GetMember(base, &def) || !def.IsObject()) {
+				return false;
+			}
+			parsed.SetMember("tag", Value(base.c_str()));
+			parsed.SetMember("tagDef", def);
+			return true;
+		}
+
+		// Gives every entry of one item, in the menu's lists and data, its tag again, and has the lists
+		// update.
+		void Recolor(MenuState& a_menu, Root* a_root, std::uint32_t a_formID)
+		{
+			Value formTags, table;
+			if (!TagTable(a_root, a_menu, &formTags, &table)) {
+				return;
+			}
+			const bool    anyItems = std::ranges::any_of(a_menu.lists, [](const ListRef& a_ref) { return a_ref.items; });
+			std::uint32_t entries = 0, lists = 0;
+			for (const auto& ref : a_menu.lists) {
+				Value list;
+				if ((anyItems && !ref.items) || !Resolve(a_root, ref, &list)) {
+					continue;
+				}
+				std::uint32_t here = 0;
+				ForEachEntry(list, [&](Value& a_entry) {
+					Value fid;
+					if (!a_entry.IsObject() || !a_entry.GetMember("uFormID", &fid) || UInt(fid) != a_formID || !ResetTag(a_entry, table)) {
+						return;
+					}
+					TagCounts counts;
+					TagEntry(a_menu, a_root, a_entry, table, counts);
+					++here;
+				});
+				if (here) {
+					entries += here;
+					++lists;
+					list.Invoke("UpdateContainerRect");
+				}
+			}
+			if (Settings::Get().debugLog) {
+				REX::INFO("{}: color picker: {:08X} retagged in {} entries of {} lists", a_menu.name, a_formID, entries, lists);
+			}
+		}
+
+		void Choose(Root* a_root, std::size_t a_cell)
+		{
+			if (a_cell >= g_picker.cells.size() || !g_picker.menu) {
+				ClosePicker(a_root);
+				return;
+			}
+			const auto color = g_picker.cells[a_cell];
+			const auto id = g_picker.formID;
+			auto*      menu = g_picker.menu;
+			ClosePicker(a_root);
+			const bool saved = Rules::SetUserColor(id, color);
+			REX::INFO("{}: color picker: {:08X} ({}, \"{}\") -> {}{}", menu->name, id, Rules::Describe(id), Rules::Name(id),
+				color ? std::format("{:06X}", *color) : std::string("its usual color"), saved ? " (saved to UserColors.ini)" : "");
+			Recolor(*menu, a_root, id);
+		}
+
+		void PickerEvent(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
+		{
+			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			if (!root || a_params.argCount < 1 || !a_params.args || !a_params.args[0].IsObject()) {
+				return;
+			}
+			auto&      event = a_params.args[0];
+			const auto action = static_cast<PickerAction>(reinterpret_cast<std::uintptr_t>(a_params.userData));
+			Value      target;
+			event.GetMember("currentTarget", &target);
+			switch (action) {
+			case PickerAction::kOver:
+			case PickerAction::kOut:
+				{
+					Value       hover;
+					const Value name("hover");
+					if (target.IsDisplayObject() && target.Invoke("getChildByName", &hover, &name, 1) && hover.IsDisplayObject()) {
+						hover.SetMember("visible", Value(action == PickerAction::kOver));
+					}
+					return;
+				}
+			case PickerAction::kDismiss:
+				event.Invoke("stopPropagation");
+				if (Settings::Get().debugLog && g_picker.menu) {
+					REX::INFO("{}: color picker closed", g_picker.menu->name);
+				}
+				ClosePicker(root);
+				return;
+			case PickerAction::kChoose:
+				{
+					event.Invoke("stopPropagation");
+					if (Value button; event.GetMember("buttonIdx", &button) && UInt(button).value_or(0) != 0) {
+						return;  // Scaleform's clicks come from every mouse button: the left one picks
+					}
+					Value name;
+					target.GetMember("name", &name);
+					const auto  text = Text(name);
+					std::size_t cell = std::numeric_limits<std::size_t>::max();
+					if (text.starts_with("cell")) {
+						std::from_chars(text.data() + 4, text.data() + text.size(), cell);
+					}
+					Choose(root, cell);
+					return;
+				}
+			}
+		}
+
+		class PickerFunction : public RE::Scaleform::GFx::FunctionHandler
+		{
+		public:
+			void Call(const Params& a_params) override { PickerEvent(a_params); }
+		};
+
+		PickerFunction* PickerHandler()
+		{
+			static auto* function = new PickerFunction();  // never released: the picker's listeners keep it
+			return function;
+		}
+
+		void Listen(Root* a_root, Value& a_target, const char* a_type, PickerAction a_action)
+		{
+			Value function;
+			a_root->CreateFunction(&function, PickerHandler(), reinterpret_cast<void*>(static_cast<std::uintptr_t>(a_action)));
+			const Value args[]{ Value(a_type), function };
+			a_target.Invoke("addEventListener", nullptr, args, 2);
+		}
+
+		bool OpenPicker(Root* a_root, MenuState& a_menu)
+		{
+			Value rootClip, formTags, table;
+			if (!a_root->GetVariable(&rootClip, "root") || !rootClip.IsObject() || !TagTable(a_root, a_menu, &formTags, &table)) {
+				return false;
+			}
+			auto hovered = HoveredItem(a_root, a_menu, rootClip);
+			if (!hovered) {
+				if (Settings::Get().debugLog) {
+					REX::INFO("{}: color picker: no item under the cursor", a_menu.name);
+				}
+				return false;
+			}
+			ClosePicker(a_root);  // one left over from before, if any
+
+			const auto  id = hovered->formID;
+			const auto  base = hovered->tag.substr(0, hovered->tag.find('~'));
+			const auto& palette = Settings::Get().colorPalette;
+			std::vector<std::optional<std::uint32_t>> cells(palette.begin(), palette.end());
+			cells.insert(cells.begin() + static_cast<std::ptrdiff_t>(cells.size() / 2), std::nullopt);  // the middle of a 3 x 3 grid
+			const auto usual = UsualColor(id, base, hovered->entry, table);
+			const auto chosen = Rules::UserColor(id);
+
+			Value picker, blocker, panel;
+			if (!NewSprite(a_root, &picker, kPickerName) || !NewSprite(a_root, &blocker, "blocker") || !NewSprite(a_root, &panel, "panel")) {
+				REX::WARN("{}: color picker: could not create its sprites", a_menu.name);
+				return false;
+			}
+			// Catches clicks anywhere else (nearly transparent: a shape with no fill isn't hit).
+			Fill(blocker, 0x000000, 0.01, -4000.0, -4000.0, 12000.0, 12000.0);
+			Listen(a_root, blocker, "click", PickerAction::kDismiss);
+			picker.Invoke("addChild", nullptr, &blocker, 1);
+
+			const std::size_t columns = 3;
+			const std::size_t rows = (cells.size() + columns - 1) / columns;
+			const double      width = kPanelPadding * 2 + columns * kCellSize + (columns - 1) * kCellGap;
+			const double      height = kPanelPadding * 2 + rows * kCellSize + (rows - 1) * kCellGap;
+			Fill(panel, kPanelColor, 0.94, 0.0, 0.0, width, height);
+			Outline(panel, kLineColor, 1.0, 1.0, 0.0, 0.0, width, height);
+
+			std::uint32_t icons = 0;
+			for (std::size_t i = 0; i < cells.size(); ++i) {
+				Value      cell;
+				const auto name = "cell" + std::to_string(i);
+				if (!NewSprite(a_root, &cell, name.c_str())) {
+					continue;
+				}
+				cell.SetMember("x", Value(kPanelPadding + static_cast<double>(i % columns) * (kCellSize + kCellGap)));
+				cell.SetMember("y", Value(kPanelPadding + static_cast<double>(i / columns) * (kCellSize + kCellGap)));
+				Fill(cell, kCellColor, 1.0, 0.0, 0.0, kCellSize, kCellSize);
+				cell.SetMember("buttonMode", Value(true));
+				cell.SetMember("mouseChildren", Value(false));
+				const auto color = cells[i] ? cells[i] : usual;
+				if (!cells[i]) {
+					ResetMark(cell);
+				}
+
+				Value       icon;
+				const Value iconArgs[]{ Value(hovered->tag.c_str()), Value(static_cast<std::int32_t>(kPickerIcon)), Value(true) };
+				if (formTags.Invoke("getIconByTag", &icon, iconArgs, 3) && icon.IsDisplayObject()) {
+					if (color) {
+						Tint(a_root, icon, *color);
+					}
+					cell.Invoke("addChild", nullptr, &icon, 1);
+					Center(icon, cell);
+					++icons;
+				} else {
+					Fill(cell, color.value_or(0xFFFFFF), 1.0, 12.0, 12.0, kCellSize - 24.0, kCellSize - 24.0);  // no icon: a swatch
+				}
+
+				Value hover;
+				if (NewSprite(a_root, &hover, "hover")) {
+					Fill(hover, 0xFFFFFF, 0.10, 0.0, 0.0, kCellSize, kCellSize);
+					Outline(hover, kMarkColor, 0.9, 1.0, 0.0, 0.0, kCellSize, kCellSize);
+					hover.SetMember("visible", Value(false));
+					cell.Invoke("addChild", nullptr, &hover, 1);
+				}
+				if (cells[i] == chosen) {  // the user's color, or the usual one's cell when there's none
+					Value current;
+					if (NewSprite(a_root, &current, "current")) {
+						Outline(current, kCurrentColor, 1.0, 2.0, 0.0, 0.0, kCellSize, kCellSize);
+						cell.Invoke("addChild", nullptr, &current, 1);
+					}
+				}
+				Listen(a_root, cell, "click", PickerAction::kChoose);
+				Listen(a_root, cell, "rollOver", PickerAction::kOver);
+				Listen(a_root, cell, "rollOut", PickerAction::kOut);
+				panel.Invoke("addChild", nullptr, &cell, 1);
+			}
+
+			// Next to the cursor, inside the movie's area.
+			Value      info;
+			double     areaWidth = 1920.0, areaHeight = 1080.0;
+			if (rootClip.GetMember("loaderInfo", &info) && info.IsObject()) {
+				areaWidth = NumberMember(info, "width", areaWidth);
+				areaHeight = NumberMember(info, "height", areaHeight);
+			}
+			const double mouseX = NumberMember(rootClip, "mouseX", areaWidth / 2), mouseY = NumberMember(rootClip, "mouseY", areaHeight / 2);
+			double       x = mouseX + 18.0;
+			if (x + width > areaWidth - 8.0) {
+				x = mouseX - 18.0 - width;
+			}
+			x = std::clamp(x, 8.0, std::max(8.0, areaWidth - 8.0 - width));
+			const double y = std::clamp(mouseY - height / 2, 8.0, std::max(8.0, areaHeight - 8.0 - height));
+			panel.SetMember("x", Value(x));
+			panel.SetMember("y", Value(y));
+			picker.Invoke("addChild", nullptr, &panel, 1);
+			if (!rootClip.Invoke("addChild", nullptr, &picker, 1)) {
+				REX::WARN("{}: color picker: could not add it to the menu", a_menu.name);
+				return false;
+			}
+			g_picker = { a_menu.movie, &a_menu, id, std::move(cells) };
+			if (Settings::Get().debugLog) {
+				REX::INFO("{}: color picker for {:08X} ({}, \"{}\", tag \"{}\"): {} cells, {} with the item's icon; usual color {}, picked {}",
+					a_menu.name, id, Rules::Describe(id), Rules::Name(id), hovered->tag, g_picker.cells.size(), icons,
+					usual ? std::format("{:06X}", *usual) : std::string("none"), chosen ? std::format("{:06X}", *chosen) : std::string("none"));
+			}
+			return true;
+		}
+
+		// Whether the game's window is the one in front (the key is read from the keyboard's state).
+		bool GameInFront()
+		{
+			std::uint32_t process = 0;
+			void*         window = ::W32_IMPL_GetForegroundWindow();
+			if (!window) {
+				return false;
+			}
+			::W32_IMPL_GetWindowThreadProcessId(window, &process);
+			return process == ::W32_IMPL_GetCurrentProcessId();
+		}
+
+		// The picker's key, once a frame: opens the picker over the item under the cursor in the first
+		// StarUI menu with one, or closes it.
+		void UpdatePicker(RE::UI* a_ui, std::span<const RE::BSFixedString> a_names)
+		{
+			const auto& settings = Settings::Get();
+			if (!settings.colorPicker) {
+				return;
+			}
+			if (g_picker.movie && std::ranges::none_of(g_menus, [](const MenuState& a_menu) { return a_menu.movie == g_picker.movie; })) {
+				g_picker = {};  // its menu closed, and the picker with it
+			}
+			static bool wasDown = false;
+			const bool  down = (::W32_IMPL_GetAsyncKeyState(static_cast<std::int32_t>(settings.colorPickerKey)) & 0x8000) != 0;
+			const bool  pressed = down && !wasDown;
+			wasDown = down;
+			if (!pressed || !GameInFront()) {
+				return;
+			}
+			for (std::size_t i = 0; i < g_menus.size() && i < a_names.size(); ++i) {
+				auto& menu = g_menus[i];
+				if (!menu.movie || !menu.tagsAdded) {
+					continue;
+				}
+				const auto movie = a_ui->GetMenuMovie(a_names[i]);
+				if (!movie || movie.get() != menu.movie || !movie->asMovieRoot) {
+					continue;
+				}
+				auto* root = movie->asMovieRoot.get();
+				if (g_picker.movie == menu.movie) {
+					if (settings.debugLog) {
+						REX::INFO("{}: color picker closed", menu.name);
+					}
+					ClosePicker(root);
+					return;
+				}
+				if (OpenPicker(root, menu)) {
+					return;
+				}
+			}
+		}
+
 		// ------------------------------------------------------------------ per menu
 		void UpdateMenu(RE::UI* a_ui, MenuState& a_menu, const RE::BSFixedString& a_name)
 		{
@@ -1433,5 +2020,6 @@ namespace SUII::Injector
 		for (std::size_t i = 0; i < g_menus.size(); ++i) {
 			UpdateMenu(ui, g_menus[i], names[i]);
 		}
+		UpdatePicker(ui, names);
 	}
 }

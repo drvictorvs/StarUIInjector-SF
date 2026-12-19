@@ -27,6 +27,12 @@ namespace SUII
 		std::uint32_t maxNameIcons{ 4 };
 		std::uint32_t nameIconSpacing{ 4 };  // pixels after each icon
 
+		// The color picker: a key that, over an item in a StarUI menu, shows its icon in the palette's
+		// colors and saves the one clicked to Data/SFSE/Plugins/StarUIInjector/UserColors.ini.
+		bool                       colorPicker{ true };
+		std::uint32_t              colorPickerKey{ 0x72 };  // a Windows virtual-key code: F3
+		std::vector<std::uint32_t> colorPalette{ 0xDC2840, 0xF08A3C, 0xF2C438, 0xF08890, 0x8CD860, 0xB07CF0, 0x4C8DF0, 0x3EC6C0 };
+
 		static Settings& Get()
 		{
 			static Settings settings;

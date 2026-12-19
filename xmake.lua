@@ -2,7 +2,7 @@
 set_xmakever("3.0.0")
 
 set_project("StarUIInjectorSF")
-set_version("0.13.1")
+set_version("0.14.0")
 set_license("GPL-3.0")
 
 set_arch("x64")
@@ -27,6 +27,8 @@ target("StarUIInjectorSF", function()
     })
 
     add_packages("zlib")
+    -- The color picker reads the keyboard (GetAsyncKeyState) and the window in front.
+    add_syslinks("user32")
     add_files("src/**.cpp")
     add_headerfiles("src/**.h")
     add_includedirs("src")
