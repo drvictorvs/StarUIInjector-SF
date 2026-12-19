@@ -2,7 +2,7 @@
 set_xmakever("3.0.0")
 
 set_project("StarUIInjectorSF")
-set_version("0.15.0")
+set_version("0.16.0")
 set_license("GPL-3.0")
 
 set_arch("x64")
@@ -38,6 +38,7 @@ target("StarUIInjectorSF", function()
 
     add_installfiles("dist/Data/SFSE/Plugins/StarUIInjectorSF.ini", { prefixdir = "SFSE/Plugins" })
     add_installfiles("dist/Data/SFSE/Plugins/StarUIInjector/*.ini", { prefixdir = "SFSE/Plugins/StarUIInjector" })
+    add_installfiles("dist/Data/SFSE/Plugins/OSF/Settings/schemas/staruiinjector-sf.json", { prefixdir = "SFSE/Plugins/OSF/Settings/schemas" })
 
     -- After each build, copy the plugin next to its INI in dist/, so dist/Data is the complete mod.
     after_build(function(target)

@@ -753,7 +753,7 @@ namespace SUII::SwfPatch
 			}
 			std::vector<std::uint8_t> movie(length);
 			std::memcpy(movie.data(), a_swf.data(), 8);
-			if (a_swf[0] == 'F') {
+			if (a_swf[0] == 'F' || a_swf[0] == 'G') {  // FWS, or Scaleform's GFX: not compressed
 				if (a_swf.size() < length) {
 					throw Bad("movie shorter than its header says");
 				}
@@ -772,7 +772,10 @@ namespace SUII::SwfPatch
 	{
 		Result result;
 		try {
-			if (a_swf.size() < 8 || a_swf[1] != 'W' || a_swf[2] != 'S' || (a_swf[0] != 'F' && a_swf[0] != 'C')) {
+			// FWS/CWS, or Scaleform's own GFX/CFX (StarUI HUD's movies), the same format under another name.
+			const bool swf = a_swf.size() >= 8 && a_swf[1] == 'W' && a_swf[2] == 'S' && (a_swf[0] == 'F' || a_swf[0] == 'C');
+			const bool gfx = a_swf.size() >= 8 && a_swf[1] == 'F' && a_swf[2] == 'X' && (a_swf[0] == 'G' || a_swf[0] == 'C');
+			if (!swf && !gfx) {
 				result.outcome = Outcome::kNotStarUI;
 				result.message = a_swf.size() >= 3 && a_swf[0] == 'Z' ? "LZMA movie, not handled" : "not a movie";
 				return result;
@@ -844,7 +847,7 @@ namespace SUII::SwfPatch
 				Append(data, patched->abc);
 				std::vector<std::uint8_t> out;
 				out.reserve(movie.size() + 256);
-				out.insert(out.end(), { 'F', 'W', 'S', movie[3], 0, 0, 0, 0 });
+				out.insert(out.end(), { static_cast<std::uint8_t>(gfx ? 'G' : 'F'), movie[1], movie[2], movie[3], 0, 0, 0, 0 });
 				Append(out, std::span(movie).subspan(8, tag.start - 8));
 				const std::uint16_t h = (82 << 6) | 0x3F;
 				out.push_back(static_cast<std::uint8_t>(h));
@@ -854,10 +857,12 @@ namespace SUII::SwfPatch
 				Append(out, std::span(movie).subspan(tag.end));
 				const auto total = static_cast<std::uint32_t>(out.size());
 				std::memcpy(out.data() + 4, &total, 4);  // little-endian on x64
-				// Compressed again (CWS), like the movie StarUI ships.
+				// Compressed again (CWS, CFX), like StarUI Inventory's movies; an uncompressed GFX (StarUI HUD's)
+				// stays uncompressed.
 				uLongf                    packedSize = compressBound(static_cast<uLong>(out.size() - 8));
 				std::vector<std::uint8_t> packed(8 + packedSize);
-				if (compress2(packed.data() + 8, &packedSize, out.data() + 8, static_cast<uLong>(out.size() - 8), Z_DEFAULT_COMPRESSION) == Z_OK) {
+				if ((!gfx || a_swf[0] == 'C') &&
+					compress2(packed.data() + 8, &packedSize, out.data() + 8, static_cast<uLong>(out.size() - 8), Z_DEFAULT_COMPRESSION) == Z_OK) {
 					std::memcpy(packed.data(), out.data(), 8);
 					packed[0] = 'C';
 					packed.resize(8 + packedSize);

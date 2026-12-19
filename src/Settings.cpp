@@ -19,6 +19,62 @@ namespace SUII
 		return out;
 	}
 
+	std::vector<std::string> ParseMovies(std::string_view a_text)
+	{
+		std::vector<std::string> movies;
+		for (std::size_t start = 0; start <= a_text.size();) {
+			const auto comma = std::min(a_text.find(',', start), a_text.size());
+			if (auto name = Lower(Trim(a_text.substr(start, comma - start))); !name.empty()) {
+				movies.push_back(std::move(name));
+			}
+			start = comma + 1;
+		}
+		return movies;
+	}
+
+	std::optional<std::vector<std::uint32_t>> ParsePalette(std::string_view a_text, std::string_view a_what)
+	{
+		std::vector<std::uint32_t> colors;
+		for (std::size_t start = 0; start <= a_text.size();) {
+			const auto comma = std::min(a_text.find(',', start), a_text.size());
+			auto       color = Trim(a_text.substr(start, comma - start));
+			start = comma + 1;
+			if (color.empty()) {
+				continue;
+			}
+			if (color.front() == '#') {
+				color.erase(0, 1);
+			}
+			std::uint32_t parsed = 0;
+			const auto    end = color.data() + color.size();
+			if (color.size() != 6 || std::from_chars(color.data(), end, parsed, 16).ptr != end) {
+				REX::WARN("{}: \"{}\" is not a color (RRGGBB)", a_what, color);
+				continue;
+			}
+			if (colors.size() < 24) {
+				colors.push_back(parsed);
+			}
+		}
+		if (colors.empty()) {
+			REX::WARN("{} has no colors; keeping the palette as it was", a_what);
+			return std::nullopt;
+		}
+		return colors;
+	}
+
+	bool Settings::PatchesMovie(std::string_view a_name) const
+	{
+		const std::scoped_lock lock(moviesLock);
+		return patchStarUIParser && std::ranges::find(patchedMovies, a_name) != patchedMovies.end();
+	}
+
+	void Settings::SetMovies(bool a_patch, std::vector<std::string> a_movies)
+	{
+		const std::scoped_lock lock(moviesLock);
+		patchStarUIParser = a_patch;
+		patchedMovies = std::move(a_movies);
+	}
+
 	namespace
 	{
 		bool ParseBool(std::string_view a_value, bool a_default)
@@ -104,43 +160,15 @@ namespace SUII
 					REX::WARN("iColorPickerKey: \"{}\" is not a number", value);
 				}
 			} else if (key == "scolorpalette") {
-				std::vector<std::uint32_t> colors;
-				for (std::size_t start = 0; start <= value.size();) {
-					const auto comma = std::min(value.find(',', start), value.size());
-					auto       color = Trim(std::string_view(value).substr(start, comma - start));
-					start = comma + 1;
-					if (color.empty()) {
-						continue;
-					}
-					if (color.front() == '#') {
-						color.erase(0, 1);
-					}
-					std::uint32_t parsed = 0;
-					const auto    end = color.data() + color.size();
-					if (color.size() != 6 || std::from_chars(color.data(), end, parsed, 16).ptr != end) {
-						REX::WARN("sColorPalette: \"{}\" is not a color (RRGGBB)", color);
-						continue;
-					}
-					if (colors.size() < 24) {
-						colors.push_back(parsed);
-					}
+				if (auto colors = ParsePalette(value, "sColorPalette")) {
+					colorPalette = std::move(*colors);
 				}
-				if (colors.empty()) {
-					REX::WARN("sColorPalette has no colors; using the default palette");
-				} else {
-					colorPalette = std::move(colors);
-				}
+			} else if (key == "bhudlootlist") {
+				hudLootList = ParseBool(value, hudLootList);
 			} else if (key == "bpatchstaruiparser") {
 				patchStarUIParser = ParseBool(value, patchStarUIParser);
 			} else if (key == "spatchedmovies") {
-				patchedMovies.clear();
-				for (std::size_t start = 0; start <= value.size();) {
-					const auto comma = std::min(value.find(',', start), value.size());
-					if (auto name = Lower(Trim(std::string_view(value).substr(start, comma - start))); !name.empty()) {
-						patchedMovies.push_back(std::move(name));
-					}
-					start = comma + 1;
-				}
+				patchedMovies = ParseMovies(value);
 			}
 		}
 	}

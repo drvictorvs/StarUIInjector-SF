@@ -1,6 +1,7 @@
 #pragma once
 
-// Patches StarUI Inventory's menu SWFs in memory so StarUI's parser asks the plugin for item tags.
+// Patches StarUI's movies in memory (StarUI Inventory's menus, StarUI HUD's loot list; SWF or Scaleform GFX)
+// so StarUI's parser asks the plugin for item tags.
 // No game code here: it builds and is tested on its own (tools/swfpatch).
 
 #include <cstdint>

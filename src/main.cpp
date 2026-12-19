@@ -2,6 +2,7 @@
 #include "IstIcons.h"
 #include "MenuTick.h"
 #include "MoviePatch.h"
+#include "OSF.h"
 #include "Rules.h"
 #include "Settings.h"
 
@@ -14,11 +15,17 @@ namespace
 		if (!a_msg || !g_active) {
 			return;
 		}
-		if (a_msg->type == SFSE::MessagingInterface::kPostDataLoad) {
+		if (a_msg->type == SFSE::MessagingInterface::kPostLoad) {
+			// OSF Settings starts its services during its own plugin load; kPostLoad is the earliest the
+			// plugin can reach them.
+			SUII::OSF::Connect();
+		} else if (a_msg->type == SFSE::MessagingInterface::kPostDataLoad) {
+			SUII::OSF::ApplyChanges();  // OSF Settings' values, if they came in since kPostLoad
 			// IconSortingTags' icons as an icon library, from its fonts, before the libraries are listed.
 			SUII::IstIcons::Build();
 			// The load order and the forms exist from here on: work out each rule's FormID.
 			SUII::Rules::Load();
+			SUII::OSF::StartupDone();
 			REX::INFO("Ready");
 		}
 	}

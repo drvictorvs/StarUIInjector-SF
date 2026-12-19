@@ -1,5 +1,6 @@
 #include "Injector.h"
 
+#include "OSF.h"
 #include "QuestItems.h"
 #include "Rules.h"
 #include "SwfPatch.h"
@@ -94,7 +95,11 @@ namespace SUII::Injector
 			std::unordered_set<std::string> missingTags;
 		};
 
-		std::array<MenuState, 3> g_menus{ { { "InventoryMenu" }, { "ContainerMenu" }, { "BarterMenu" } } };
+		// StarUI Inventory's three menus, and the HUD, for StarUI HUD's loot list (in its rollover
+		// activation widget, which the HUD imports: its FormTags is the HUD movie's).
+		std::array<MenuState, 4> g_menus{ { { "InventoryMenu" }, { "ContainerMenu" }, { "BarterMenu" }, { "HUDMenu" } } };
+
+		bool IsHud(const MenuState& a_menu) { return std::string_view(a_menu.name) == "HUDMenu"; }
 
 		MenuState* MenuFor(const void* a_movie, const void* a_root)
 		{
@@ -350,26 +355,39 @@ namespace SUII::Injector
 				return;
 			}
 			const auto n = UInt(count).value_or(0);
+			// This level's children first, then theirs: the library is usually near the top (StarUI HUD
+			// adds it right under the HUD's root, after a great many of the HUD's own objects).
+			std::vector<std::pair<Value, std::string>> children;
 			for (std::uint32_t i = 0; i < n && i < 512 && !a_search.found; ++i) {
 				Value       child;
 				const Value index(static_cast<std::int32_t>(i));
 				if (!a_object.Invoke("getChildAt", &child, &index, 1) || !child.IsDisplayObject()) {
+					children.emplace_back();
 					continue;
 				}
 				Value name;
 				child.GetMember("name", &name);
-				a_indices.push_back(static_cast<std::int32_t>(i));
 				const auto path = a_path + "." + Str(name);
 				const auto url = LoaderUrl(child);
 				Value      domain;
 				// Objects of the menu's own SWF are skipped by their URL when the URLs tell them apart.
 				const bool other = a_search.rootUrl.empty() || url != a_search.rootUrl;
 				if (other && DomainOf(child, &domain) && HasDefinition(&domain, kIconBase)) {
+					a_indices.push_back(static_cast<std::int32_t>(i));
 					a_search.found = ListRef{ path, a_indices, false };
 					a_search.url = url;
-				} else {
-					WalkForLibrary(child, path, a_indices, a_depth + 1, a_search);
+					a_indices.pop_back();
+					return;
 				}
+				children.emplace_back(child, path);
+			}
+			for (std::size_t i = 0; i < children.size() && !a_search.found; ++i) {
+				auto& [child, path] = children[i];
+				if (!child.IsDisplayObject()) {
+					continue;
+				}
+				a_indices.push_back(static_cast<std::int32_t>(i));
+				WalkForLibrary(child, path, a_indices, a_depth + 1, a_search);
 				a_indices.pop_back();
 			}
 		}
@@ -954,9 +972,13 @@ namespace SUII::Injector
 				return;
 			}
 			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
-			if (auto* menu = MenuFor(a_params.movie, root); menu && !menu->parserLogged) {
+			auto* menu = MenuFor(a_params.movie, root);
+			if (menu && IsHud(*menu) && !Settings::Get().hudLootList) {
+				return;  // turned off since: StarUI's own tags
+			}
+			if (menu && !menu->parserLogged) {
 				menu->parserLogged = true;
-				REX::INFO("{}: StarUI's parser asks the plugin for tags (patched StarUI)", menu->name);
+				REX::INFO("{}: StarUI's parser asks the plugin for tags (patched StarUI{})", menu->name, IsHud(*menu) ? " HUD" : "");
 			}
 			const auto id = UInt(a_params.args[0]);
 			if (!id) {
@@ -996,7 +1018,10 @@ namespace SUII::Injector
 			if (!id) {
 				return;
 			}
-			auto*      root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			if (const auto* menu = MenuFor(a_params.movie, root); menu && IsHud(*menu) && !Settings::Get().hudLootList) {
+				return;
+			}
 			auto&      entry = a_params.args[3];
 			const auto info = EntryFor(*id, Text(a_params.args[1]), entry);
 			AddNameIcons(entry, info);
@@ -1878,7 +1903,7 @@ namespace SUII::Injector
 			}
 			for (std::size_t i = 0; i < g_menus.size() && i < a_names.size(); ++i) {
 				auto& menu = g_menus[i];
-				if (!menu.movie || !menu.tagsAdded) {
+				if (!menu.movie || !menu.tagsAdded || IsHud(menu)) {
 					continue;
 				}
 				const auto movie = a_ui->GetMenuMovie(a_names[i]);
@@ -1902,7 +1927,7 @@ namespace SUII::Injector
 		// ------------------------------------------------------------------ per menu
 		void UpdateMenu(RE::UI* a_ui, MenuState& a_menu, const RE::BSFixedString& a_name)
 		{
-			if (!a_ui->IsMenuOpen(a_name)) {
+			if (!a_ui->IsMenuOpen(a_name) || (IsHud(a_menu) && !Settings::Get().hudLootList)) {
 				a_menu.movie = nullptr;
 				return;
 			}
@@ -1961,6 +1986,11 @@ namespace SUII::Injector
 				AddTags(root, a_menu, table, haveDomain ? &domain : nullptr);
 				AnswerParser(root, a_menu, table);
 			}
+			if (IsHud(a_menu)) {
+				// StarUI HUD's loot list parses its entries as it draws them, through the patched parser,
+				// which asks the plugin: nothing to follow or retag here.
+				return;
+			}
 
 			if (a_menu.lists.empty()) {
 				if (a_menu.searches >= 5 || now - a_menu.lastSearch < 1s) {
@@ -2011,12 +2041,13 @@ namespace SUII::Injector
 
 	void Update()
 	{
+		OSF::ApplyChanges();
 		auto* ui = RE::UI::GetSingleton();
 		if (!ui) {
 			return;
 		}
 		static const RE::BSFixedString names[]{ RE::BSFixedString("InventoryMenu"), RE::BSFixedString("ContainerMenu"),
-			RE::BSFixedString("BarterMenu") };
+			RE::BSFixedString("BarterMenu"), RE::BSFixedString("HUDMenu") };
 		for (std::size_t i = 0; i < g_menus.size(); ++i) {
 			UpdateMenu(ui, g_menus[i], names[i]);
 		}

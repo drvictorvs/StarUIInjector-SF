@@ -1,6 +1,6 @@
 #pragma once
 
-// Data/SFSE/Plugins/StarUIInjectorSF.ini
+// Data/SFSE/Plugins/StarUIInjectorSF.ini, and OSF Settings' page when it's installed (OSF.h).
 namespace SUII
 {
 	struct Settings
@@ -10,11 +10,17 @@ namespace SUII
 		std::uint32_t probeLimit{ 400 };  // at most this many items per menu in that log
 		bool          debugLog{ true };  // log every retagged item and every list refresh
 
-		// Patch StarUI's menu movies in memory as the game loads them, so StarUI's parser asks the
-		// plugin for tags (MoviePatch.h); the movies by file name, lower case.
+		// Patch StarUI's movies in memory as the game loads them, so StarUI's parser asks the plugin for
+		// tags (MoviePatch.h); the movies by file name, lower case: StarUI Inventory's menus, and StarUI
+		// HUD's rollover activation widget (its loot list), by both the names a movie may be asked for.
+		// The movie hook reads these on whatever thread loads a movie: through PatchesMovie/SetMovies.
 		bool                     patchStarUIParser{ true };
 		std::vector<std::string> patchedMovies{ "inventorymenu.swf", "inventorymenu_lrg.swf", "containermenu.swf", "containermenu_lrg.swf",
-			"bartermenu.swf", "bartermenu_lrg.swf" };
+			"bartermenu.swf", "bartermenu_lrg.swf", "hudrolloveractivationwidget.gfx", "hudrolloveractivationwidget_lrg.gfx",
+			"hudrolloveractivationwidget.swf", "hudrolloveractivationwidget_lrg.swf" };
+
+		// Give items their tags in StarUI HUD's loot list too (the list of a container you look at).
+		bool hudLootList{ true };
 
 		// Small icons after item names ([NameIcons] in the rule files), at most this many per item. The
 		// rule files' icons are characters of IconSortingTags' fonts (its fonts_*.gfx must be installed).
@@ -40,8 +46,22 @@ namespace SUII
 		}
 
 		void Load();
+
+		// Whether to patch a movie, by its file name in lower case.
+		bool PatchesMovie(std::string_view a_name) const;
+		void SetMovies(bool a_patch, std::vector<std::string> a_movies);
+
+	private:
+		mutable std::mutex moviesLock;
 	};
 
 	std::string Trim(std::string_view a_text);
 	std::string Lower(std::string_view a_text);
+
+	// "a.swf, b.gfx": the file names, lower case.
+	std::vector<std::string> ParseMovies(std::string_view a_text);
+
+	// "RRGGBB, RRGGBB, ...": the colors (up to 24), or nullopt with none; a_what names the setting for
+	// the log.
+	std::optional<std::vector<std::uint32_t>> ParsePalette(std::string_view a_text, std::string_view a_what);
 }

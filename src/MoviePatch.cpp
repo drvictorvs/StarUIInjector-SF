@@ -115,9 +115,8 @@ namespace SUII::MoviePatch
 			void* file = g_openFileEx(a_opener, a_url, a_log, a_flags, a_mode);
 			if (file && a_url) {
 				try {
-					const auto  name = FileName(a_url);
-					const auto& movies = Settings::Get().patchedMovies;
-					if (std::ranges::find(movies, name) != movies.end()) {
+					const auto name = FileName(a_url);
+					if (Settings::Get().PatchesMovie(name)) {  // bPatchStarUIParser, sPatchedMovies
 						Patch(file, a_url, name);
 					}
 				} catch (const std::exception& e) {
@@ -151,11 +150,9 @@ namespace SUII::MoviePatch
 
 	bool Install()
 	{
+		// Installed even with bPatchStarUIParser = 0, which the hook checks for each movie: OSF Settings,
+		// read after this, may say otherwise.
 		const auto& settings = Settings::Get();
-		if (!settings.patchStarUIParser) {
-			REX::INFO("StarUI's movies are not patched (bPatchStarUIParser = 0)");
-			return false;
-		}
 		for (const auto id : { GameID::FileOpenerVTable.id(), GameID::FileOpener_OpenFileEx.id(), GameID::BethesdaMemoryFileVTable.id(),
 				 GameID::ScaleformMemoryFileVTable.id() }) {
 			if (!Address::IsPresent(id)) {
@@ -184,7 +181,8 @@ namespace SUII::MoviePatch
 		for (const auto& name : settings.patchedMovies) {
 			names += (names.empty() ? "" : ", ") + name;
 		}
-		REX::INFO("StarUI's movies are patched in memory as the game loads them: {}", names.empty() ? "(none listed)" : names);
+		REX::INFO("StarUI's movies are patched in memory as the game loads them{}: {}", settings.patchStarUIParser ? "" : " (not now: bPatchStarUIParser = 0)",
+			names.empty() ? "(none listed)" : names);
 		return true;
 	}
 }
