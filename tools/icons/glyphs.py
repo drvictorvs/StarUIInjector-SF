@@ -1104,29 +1104,9 @@ def aid_stim():
 
 
 # ------------------------------------------------------------------ melee weapons, after their models in the game
-# Outlines taken from pictures of the models (seen from the side, turned to point up and right like
-# StarUI's knife), cleaned up and written out here, so the icons don't depend on the pictures. The
-# Tanto, the Wakizashi and the Osmium Dagger, much alike at list size, are drawn instead, with what
-# tells them apart made larger (guards, grips, the Tanto's point, the Wakizashi's curve).
-MELEE_OUTLINES = {
-    "MeleeCombatKnife": ([(1.8, 51.5), (4.4, 56.2), (5.8, 57.2), (10.7, 56.5), (12.2, 54.1), (12.6, 52.8), (13.7, 51.4), (14.5, 51.3), (15.5, 50.0), (16.9, 49.5), (17.7, 48.5), (18.7, 48.2), (19.6, 46.9), (20.4, 46.8), (21.4, 45.6), (22.1, 45.5), (23.3, 44.0), (24.6, 43.7), (25.2, 42.5), (26.3, 42.4), (26.8, 41.4), (28.0, 41.0), (28.7, 39.8), (32.2, 38.3), (32.7, 37.7), (32.4, 35.5), (32.7, 34.8), (34.6, 32.7), (36.0, 32.4), (36.9, 32.4), (37.5, 33.0), (38.3, 32.9), (39.0, 33.8), (39.4, 35.1), (40.2, 35.7), (41.1, 35.1), (41.9, 34.2), (41.9, 33.3), (42.6, 32.5), (43.0, 31.1), (44.9, 28.7), (48.9, 25.4), (51.1, 23.0), (53.4, 21.4), (54.7, 19.8), (57.3, 17.8), (60.9, 14.1), (60.8, 13.3), (62.0, 9.2), (62.2, 7.4), (61.4, 6.8), (60.8, 7.0), (59.9, 6.8), (55.7, 10.3), (53.0, 12.0), (52.2, 13.0), (50.9, 13.9), (50.1, 14.0), (49.1, 15.2), (46.6, 16.7), (44.2, 18.8), (43.3, 19.1), (42.4, 20.2), (40.5, 21.3), (39.9, 22.2), (36.6, 23.7), (36.1, 24.3), (34.5, 25.2), (33.2, 25.0), (32.9, 25.4), (32.1, 25.5), (31.8, 26.3), (30.4, 27.2), (26.7, 31.1), (15.6, 39.5), (14.6, 40.0), (13.0, 41.5), (11.2, 42.5), (9.7, 44.0), (3.8, 48.1), (2.6, 49.6)],
-        [[(18.6, 43.0), (18.4, 42.8), (19.9, 41.4), (20.8, 41.1)], [(12.9, 47.2), (12.8, 47.0), (14.0, 45.9), (16.5, 44.3), (15.6, 45.6)], [(10.0, 49.6), (8.5, 49.8), (11.1, 48.6)]]),
-    "MeleeRescueAxe": ([(4.7, 45.5), (2.1, 47.3), (1.8, 48.4), (2.7, 49.0), (3.4, 48.9), (3.8, 49.3), (4.4, 49.4), (4.8, 50.1), (5.3, 50.0), (5.9, 50.6), (6.6, 50.4), (10.4, 46.8), (10.7, 46.0), (11.5, 46.0), (14.4, 44.2), (15.0, 44.2), (17.4, 42.8), (18.4, 42.6), (19.1, 42.1), (20.2, 41.8), (21.4, 40.7), (21.8, 39.4), (28.6, 36.7), (41.0, 33.6), (42.0, 32.7), (43.4, 32.6), (44.6, 34.1), (45.6, 33.5), (46.0, 33.6), (45.6, 37.7), (46.0, 38.1), (49.3, 38.2), (50.1, 38.5), (50.4, 38.2), (52.0, 38.4), (57.0, 37.2), (60.4, 35.0), (62.0, 33.5), (62.2, 32.9), (60.9, 30.2), (60.1, 29.6), (59.8, 28.5), (59.1, 27.7), (59.0, 26.7), (54.8, 20.2), (50.1, 14.9), (47.9, 13.4), (47.4, 14.0), (47.8, 14.7), (53.4, 23.1), (53.5, 23.6), (53.0, 24.1), (50.8, 25.3), (50.0, 25.4), (47.7, 21.5), (46.7, 20.4), (46.8, 19.6), (46.3, 19.1), (45.6, 19.3), (44.7, 20.1), (42.8, 21.1), (41.1, 22.7), (41.5, 23.3), (44.2, 22.8), (46.2, 25.8), (46.2, 26.5), (45.6, 27.1), (44.7, 27.4), (43.9, 28.4), (42.2, 29.4), (42.5, 30.3), (41.8, 30.2), (42.1, 29.4), (41.7, 29.0), (41.1, 29.0), (40.5, 28.4), (39.7, 28.4), (27.4, 32.2), (21.1, 35.6), (19.5, 36.0), (16.8, 37.7), (15.6, 38.0), (11.7, 40.2), (9.9, 41.0), (8.3, 41.1), (7.6, 41.8), (7.7, 43.1), (6.3, 43.3)],
-        [[(52.9, 27.6), (52.8, 27.1), (55.0, 26.0), (55.4, 26.4), (55.0, 27.5), (55.5, 28.5), (54.8, 28.6), (53.8, 27.6)], [(6.1, 47.7), (6.8, 48.0), (6.6, 48.8), (5.8, 48.6)]]),
-    "MeleeBarrowKnife": ([(2.8, 56.0), (2.8, 56.9), (3.8, 57.9), (4.0, 58.7), (5.0, 59.4), (6.2, 59.0), (7.1, 57.8), (7.7, 55.3), (8.9, 54.9), (13.4, 51.3), (15.0, 50.4), (15.6, 49.5), (18.5, 47.2), (22.9, 42.0), (24.2, 41.8), (26.0, 42.4), (27.9, 43.6), (28.7, 43.2), (29.1, 42.5), (26.8, 40.0), (27.0, 39.5), (30.0, 38.9), (31.9, 36.5), (33.0, 36.0), (41.1, 28.3), (42.2, 27.7), (43.6, 26.0), (44.6, 25.4), (54.7, 16.4), (57.9, 12.7), (58.2, 12.6), (61.2, 8.3), (62.2, 5.0), (61.5, 4.5), (58.4, 7.0), (51.9, 10.8), (46.5, 13.0), (44.9, 14.3), (43.0, 16.6), (40.2, 18.4), (36.6, 22.2), (35.7, 22.5), (35.0, 23.7), (33.5, 24.4), (33.1, 25.0), (32.0, 25.6), (30.1, 28.0), (29.0, 28.6), (27.8, 30.0), (26.5, 30.4), (25.8, 31.3), (22.8, 33.9), (22.2, 34.2), (20.6, 32.4), (19.3, 31.7), (18.7, 32.6), (19.7, 37.5), (18.8, 38.8), (15.5, 40.8), (15.1, 41.5), (12.1, 43.4), (11.5, 44.3), (9.6, 45.7), (8.5, 47.2), (7.3, 48.1), (4.1, 51.8), (2.7, 52.5), (1.8, 54.5), (2.2, 55.5)],
-        [[(46.2, 18.2), (45.5, 19.3), (43.6, 20.2), (41.8, 20.2), (42.2, 19.4), (45.9, 16.2), (46.5, 16.2)], [(38.9, 25.1), (38.2, 25.8), (35.1, 26.2), (35.8, 25.0), (36.8, 24.4), (38.1, 23.0), (39.0, 22.6), (39.6, 21.7), (39.6, 23.7)], [(28.0, 32.4), (29.1, 31.0), (31.0, 29.7), (32.2, 28.3), (32.8, 28.3), (32.8, 29.3), (32.2, 31.1), (31.0, 32.1)]]),
-    "MeleeRipshank": ([(2.6, 53.7), (4.3, 55.0), (5.1, 54.7), (10.2, 49.5), (12.8, 47.9), (13.7, 46.7), (18.0, 43.8), (19.0, 42.6), (21.1, 41.6), (22.2, 40.2), (22.9, 40.1), (23.6, 39.3), (26.0, 37.9), (26.6, 37.1), (28.0, 36.8), (28.9, 37.2), (30.3, 37.1), (31.0, 36.1), (30.5, 34.6), (32.3, 32.4), (36.6, 31.9), (43.2, 27.1), (43.9, 26.1), (44.7, 26.0), (45.5, 25.0), (47.2, 24.0), (48.7, 22.5), (53.8, 19.0), (58.1, 15.2), (61.4, 11.1), (62.3, 9.3), (61.1, 9.0), (59.6, 9.9), (58.0, 11.6), (56.9, 12.1), (56.3, 12.9), (53.2, 15.1), (52.4, 16.1), (51.5, 16.4), (50.0, 17.9), (48.3, 18.8), (47.3, 20.0), (44.7, 21.2), (43.9, 22.3), (42.3, 23.5), (41.5, 23.6), (40.5, 24.9), (37.9, 26.5), (37.3, 27.2), (35.6, 27.6), (32.6, 27.2), (30.9, 27.4), (28.9, 29.1), (27.6, 29.1), (26.8, 29.8), (24.9, 30.0), (24.3, 30.8), (23.6, 30.9), (22.4, 31.9), (21.7, 32.0), (20.5, 33.1), (19.6, 33.4), (17.3, 35.5), (16.6, 35.5), (14.6, 36.7), (8.0, 42.6), (6.3, 44.7), (5.0, 45.6), (2.6, 48.5), (2.6, 49.8), (1.7, 50.9), (2.9, 52.3), (3.0, 53.1)],
-        []),
-    "MeleeCutlass": ([(2.7, 51.0), (4.6, 55.1), (7.2, 56.2), (8.3, 56.3), (17.0, 51.3), (18.2, 49.5), (18.1, 45.0), (19.3, 43.5), (21.2, 42.1), (26.0, 39.6), (42.1, 29.9), (56.5, 19.4), (60.7, 15.2), (61.5, 12.7), (61.4, 11.3), (61.8, 10.8), (62.2, 8.0), (61.1, 7.7), (59.1, 8.4), (51.0, 15.9), (41.8, 23.1), (35.4, 27.0), (34.1, 28.2), (32.5, 28.9), (25.8, 33.5), (24.2, 34.2), (23.7, 34.8), (18.4, 37.9), (17.2, 37.8), (13.0, 41.0), (2.9, 47.8), (1.8, 49.0), (1.9, 50.0)],
-        [[(6.4, 54.5), (5.1, 52.8), (5.2, 51.8), (6.6, 51.4), (7.6, 50.2), (9.1, 49.6), (12.1, 46.8), (13.6, 46.3), (14.5, 44.1), (16.0, 43.7), (16.4, 44.0), (16.8, 48.8), (15.5, 50.6), (8.2, 54.9)]]),
-}
-
-
-def melee_outline(name):
-    shell, holes = MELEE_OUTLINES[name]
-    return Polygon(shell, holes)
-
-
+# Drawn lying down, tip to the right, from pictures of the models, then turned to point up and right like
+# StarUI's knife (upright). What tells the blades apart at list size (guards, grips, points, teeth,
+# cut-outs) is drawn larger than on the models.
 def diamond(cx, cy, w, h):
     return Polygon([(cx - w / 2, cy), (cx, cy - h / 2), (cx + w / 2, cy), (cx, cy + h / 2)])
 
@@ -1178,6 +1158,67 @@ def melee_osmium_dagger():
     blade = Polygon([(33, 28.3), (55, 28.8), (64, 32), (55, 35.2), (33, 35.7)])
     ridge = stroke([(36, 32), (55, 32)], 1.4, "flat")
     return upright(unary_union([pommel, grip, guard, blade.difference(ridge)]))
+
+
+def teeth(x0, x1, y, step, height):
+    """Saw teeth standing on the line y, from x0 to x1."""
+    return unary_union([Polygon([(x, y + 0.3), (x + step / 2, y - height), (x + step, y + 0.3)]) for x in [x0 + step * i for i in range(int((x1 - x0) / step))]])
+
+def melee_combat_knife():
+    """The Combat Knife: a tanto-pointed blade with a serrated spine by the grip, a finger choil
+    ringed under it, and a long grip with a window and notches underneath."""
+    grip = Polygon([(1.5, 28.5), (5, 25.5), (30, 25.5), (30, 37), (6, 37), (1.5, 33.5)])
+    window = rbox(7, 28.5, 25, 31.6, 1.5)
+    notches = unary_union([circ(x, 37.4, 1.2) for x in (10, 14.5, 19, 23.5)])
+    choil = rbox(28, 30, 39, 42.5, 3).difference(circ(33.5, 42.8, 3.6))
+    blade = Polygon([(38, 27.5), (58, 27.5), (64, 35.8), (38, 35.8)])
+    bevel = stroke([(41, 32.8), (59.5, 32.8)], 1.4, "flat")
+    serration = teeth(40, 50, 27.6, 2.5, 2.2)
+    return upright(unary_union([grip.difference(window).difference(notches), choil, blade.difference(bevel), serration]))
+
+def melee_rescue_axe():
+    """The Rescue Axe: a long haft with a ribbed grip and a hook at its end, and a head with a wide,
+    pierced blade on one side and a spike on the other."""
+    haft = rbox(4, 29.5, 50, 34.5, 1.8)
+    grip = rbox(6.5, 28, 23, 36, 2).difference(unary_union([box(x, 27, x + 1.4, 37) for x in (11, 15, 19)]))
+    hook = Polygon([(0, 27.5), (4.5, 28.5), (6.5, 31), (6.5, 34), (3, 36.5), (0.5, 36), (3, 33), (2.5, 30)])
+    blade = Polygon([(46, 34), (55, 34), (60.5, 47), (59, 53), (53, 55.5), (43.5, 55.5), (41, 52.5)])
+    holes = unary_union([circ(51.5, 41.5, 1.6), circ(49.5, 47.5, 1.6)])
+    neck = rbox(46, 24, 55, 35.5, 1.5)
+    spike = Polygon([(47.5, 25), (54, 25), (52.5, 13), (50.5, 6), (48.5, 13)])
+    claw = Polygon([(55, 26.5), (60, 24), (61, 19), (58.5, 21.5), (55, 22)])
+    return upright(unary_union([haft, grip, hook, blade.difference(holes), neck, spike, claw]))
+
+def melee_barrow_knife():
+    """The Barrow Knife: a clip-pointed bowie blade with three cut-outs along it, a crossguard with
+    round ends, a swelling wooden grip and a pommel cap."""
+    cap = rbox(0.5, 28.5, 4.5, 35.5, 1.3)
+    grip = Polygon([(4.5, 29.5), (10, 27.6), (20, 27.8), (24.5, 29.5), (24.5, 34.5), (20, 36.2), (10, 36.4), (4.5, 34.5)])
+    guard = unary_union([rbox(24.5, 24, 28, 40, 1.4), circ(26.25, 23.8, 2.1), circ(26.25, 40.2, 2.1)])
+    blade = Polygon([(28, 28.3), (49, 28.3), (54, 30.5), (64, 32), (58, 35.4), (50, 36.8), (28, 36.8)])
+    cutouts = unary_union([Polygon([(x, 29.8), (x + 5, 29.8), (x + 2.5, 33.2)]) for x in (31.5, 38.5, 45.5)])
+    return upright(unary_union([cap, grip, guard, blade.difference(cutouts)]))
+
+def melee_ripshank():
+    """Ripshank: a slim blade with big saw teeth along its back, a bolster, a grip with finger grooves
+    and a lanyard ring at its end."""
+    ring = circ(2.8, 32, 3).difference(circ(2.8, 32, 1.4))
+    grip = rbox(5, 28, 26, 36, 2.5).difference(unary_union([circ(x, 37, 1.8) for x in (10.5, 15.5, 20.5)]))
+    bolster = rbox(26, 26.3, 29.5, 37.7, 1.2)
+    blade = Polygon([(29.5, 29.2), (58, 29.2), (64, 31.6), (58.5, 34.6), (29.5, 35.4)])
+    saw = teeth(32, 56, 29.3, 4, 3.4)
+    return upright(unary_union([ring, grip, bolster, blade, saw]))
+
+def melee_cutlass():
+    """The UC Naval Cutlass: a broad machete blade with an angled point, a guard plate and the knuckle
+    bow closing round the grip."""
+    grip = rbox(4.5, 29, 22.5, 35, 2)
+    guard = rbox(22.5, 26, 25.5, 42, 1.2)
+    bow = stroke([(23.5, 40.5), (6, 40.5), (2.8, 35)], 2.6)
+    pommel = rbox(1.5, 28.5, 5, 35.5, 1.3)
+    blade = Polygon([(25.5, 28.5), (54, 26.2), (64, 27.2), (60.5, 32.5), (53, 37.4), (25.5, 35.5)])
+    fuller = stroke([(29, 31.8), (50, 30.6)], 1.4, "flat")
+    return upright(unary_union([grip, guard, bow, pommel, blade.difference(fuller)]))
 
 
 def melee_painblade():
@@ -1300,13 +1341,13 @@ GLYPHS.update({
     "AidWhiteout": aid_whiteout,
     "AidStim": aid_stim,
     "AidSpecimenJar": aid_specimen_jar,
-    "MeleeCombatKnife": lambda: melee_outline("MeleeCombatKnife"),
-    "MeleeRescueAxe": lambda: melee_outline("MeleeRescueAxe"),
+    "MeleeCombatKnife": melee_combat_knife,
+    "MeleeRescueAxe": melee_rescue_axe,
     "MeleeTanto": melee_tanto,
-    "MeleeBarrowKnife": lambda: melee_outline("MeleeBarrowKnife"),
-    "MeleeRipshank": lambda: melee_outline("MeleeRipshank"),
+    "MeleeBarrowKnife": melee_barrow_knife,
+    "MeleeRipshank": melee_ripshank,
     "MeleeWakizashi": melee_wakizashi,
-    "MeleeCutlass": lambda: melee_outline("MeleeCutlass"),
+    "MeleeCutlass": melee_cutlass,
     "MeleeOsmiumDagger": melee_osmium_dagger,
     "MeleePainblade": melee_painblade,
     "MeleeSchimaz": melee_schimaz,
