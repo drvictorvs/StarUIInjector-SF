@@ -41,6 +41,7 @@ namespace SUII::MoviePatch
 		std::mutex                                             g_lock;
 		std::unordered_map<std::string, std::unique_ptr<Movie>> g_movies;
 		std::unordered_set<std::string>                        g_warned;
+		std::unordered_set<std::string>                        g_iconRows;  // file names of movies whose rows draw the items' own icons
 
 		std::string FileName(std::string_view a_url)
 		{
@@ -89,6 +90,9 @@ namespace SUII::MoviePatch
 				case SwfPatch::Outcome::kPatched:
 					REX::INFO("{}: StarUI's parser now asks the plugin for tags and colors ({}; {} -> {} bytes, {:.1f} ms)", a_url, result.message, size,
 						movie->patched.size(), ms);
+					if (result.iconRows) {
+						g_iconRows.insert(a_name);
+					}
 					break;
 				case SwfPatch::Outcome::kAlreadyPatched:
 					REX::INFO("{}: already patched on disk ({}); left as it is", a_url, result.message);
@@ -146,6 +150,12 @@ namespace SUII::MoviePatch
 			const auto* name = reinterpret_cast<const char*>(typeDescriptor + 0x10);
 			return std::string_view(name, strnlen(name, 128)) == a_class;
 		}
+	}
+
+	bool IconRows(std::string_view a_stem)
+	{
+		const std::scoped_lock lock(g_lock);
+		return std::ranges::any_of(g_iconRows, [&](const std::string& a_name) { return a_name.starts_with(a_stem); });
 	}
 
 	bool Install()

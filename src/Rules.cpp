@@ -80,6 +80,7 @@ namespace SUII::Rules
 		};
 
 		std::vector<VariantRule>  g_variantRules;
+		std::unordered_map<std::uint32_t, Variant> g_itemIcons;  // [ItemIcons]: runtime FormID -> its icon
 		// Variants made of a "next" line's icon and the color of the line after it the item meets, by
 		// the two lines' ids; made once each, kept for the session (entries keep pointers to them).
 		std::map<std::pair<std::string, std::string>, Variant> g_composed;
@@ -466,6 +467,37 @@ namespace SUII::Rules
 			g_damageColors[family] = color;
 		}
 
+		// "class [| fallback ...], RRGGBB" (or "damage", or "next", for the color): a variant's icon and
+		// color. False, with a warning, for one that changes nothing.
+		bool ParseLook(const std::string& a_key, const std::string& a_value, const std::string& a_source, Variant& a_variant)
+		{
+			const auto parts = Split(a_value, ',');
+			a_variant.iconClasses = IconClasses(parts[0]);
+			if (parts.size() > 1 && Lower(parts[1]) == "damage") {
+				a_variant.damageColor = true;
+			} else if (parts.size() > 1 && Lower(parts[1]) == "next") {
+				a_variant.colorNext = true;
+				if (a_variant.iconClasses.empty()) {
+					REX::WARN("{}: \"{} = {}\": next takes a color from the next line, but this line gives no icon", a_source, a_key, a_value);
+					return false;
+				}
+			} else if (parts.size() > 1 && !parts[1].empty()) {
+				a_variant.color = ParseColor(parts[1]);
+				if (!a_variant.color) {
+					REX::WARN("{}: \"{}\": {} is not a color (RRGGBB, or damage)", a_source, a_key, parts[1]);
+				}
+			}
+			if (a_variant.iconClasses.empty() && !a_variant.color && !a_variant.damageColor) {
+				if (!Settings::Get().iconSortingTags && parts[0].find("StarUIInjector.IST_") != std::string::npos) {
+					++g_istSkipped;  // only IconSortingTags' icon, and those are off
+				} else {
+					REX::WARN("{}: \"{} = {}\" changes neither the icon nor the color", a_source, a_key, a_value);
+				}
+				return false;
+			}
+			return true;
+		}
+
 		// "tag + conditions = class [| fallback ...], RRGGBB" in [Variants] (or "damage" for the color).
 		void AddVariant(const std::string& a_key, const std::string& a_value, const std::string& a_source)
 		{
@@ -481,28 +513,7 @@ namespace SUII::Rules
 				REX::WARN("{}: \"{}\" is not tag + conditions", a_source, a_key);
 				return;
 			}
-			const auto parts = Split(a_value, ',');
-			rule.variant.iconClasses = IconClasses(parts[0]);
-			if (parts.size() > 1 && Lower(parts[1]) == "damage") {
-				rule.variant.damageColor = true;
-			} else if (parts.size() > 1 && Lower(parts[1]) == "next") {
-				rule.variant.colorNext = true;
-				if (rule.variant.iconClasses.empty()) {
-					REX::WARN("{}: \"{} = {}\": next takes a color from the next line, but this line gives no icon", a_source, a_key, a_value);
-					return;
-				}
-			} else if (parts.size() > 1 && !parts[1].empty()) {
-				rule.variant.color = ParseColor(parts[1]);
-				if (!rule.variant.color) {
-					REX::WARN("{}: \"{}\": {} is not a color (RRGGBB, or damage)", a_source, a_key, parts[1]);
-				}
-			}
-			if (rule.variant.iconClasses.empty() && !rule.variant.color && !rule.variant.damageColor) {
-				if (!Settings::Get().iconSortingTags && parts[0].find("StarUIInjector.IST_") != std::string::npos) {
-					++g_istSkipped;  // only IconSortingTags' icon, and those are off
-				} else {
-					REX::WARN("{}: \"{} = {}\" changes neither the icon nor the color", a_source, a_key, a_value);
-				}
+			if (!ParseLook(a_key, a_value, a_source, rule.variant)) {
 				return;
 			}
 			// Rules with the same icon and color share an id, so their items share one tag (one entry in
@@ -750,6 +761,52 @@ namespace SUII::Rules
 			}
 		}
 
+		// "Plugin.esm|FormID = class [| fallback ...], RRGGBB" in [ItemIcons]: one item's icon and color.
+		void AddItemIcon(const std::string& a_key, const std::string& a_value, const std::string& a_source,
+			std::unordered_set<std::string>& a_missingPlugins)
+		{
+			const auto bar = a_key.rfind('|');
+			const auto local = bar == std::string::npos ? std::nullopt : ParseHex(Trim(std::string_view(a_key).substr(bar + 1)));
+			if (!local) {
+				REX::WARN("{}: \"{} = {}\" is not Plugin.esm|FormID = icon class, RRGGBB", a_source, a_key, a_value);
+				return;
+			}
+			Variant variant;
+			if (!ParseLook(a_key, a_value, a_source, variant)) {
+				return;
+			}
+			const auto pluginName = Trim(std::string_view(a_key).substr(0, bar));
+			const auto it = g_plugins.find(Lower(pluginName));
+			if (it == g_plugins.end()) {
+				if (a_missingPlugins.insert(Lower(pluginName)).second) {
+					REX::INFO("{}: {} isn't loaded; its items are skipped", a_source, pluginName);
+				}
+				return;
+			}
+			const auto id = RuntimeID(it->second, *local);
+			if (!RE::TESForm::LookupByID(id)) {
+				REX::WARN("{}: {}|{:X} is {:08X} in this load order, but there is no such form", a_source, it->second.name, *local, id);
+				return;
+			}
+			// Lines with the same icon and color share an id, and so one copy of each tag.
+			const auto same = std::ranges::find_if(g_itemIcons, [&](const auto& a_other) {
+				const auto& o = a_other.second;
+				return o.iconClasses == variant.iconClasses && o.color == variant.color && o.damageColor == variant.damageColor &&
+				       o.colorNext == variant.colorNext;
+			});
+			if (const auto old = g_itemIcons.find(id); old != g_itemIcons.end()) {
+				REX::INFO("{}: {}|{:X} already has an icon ({}); this line comes after it", a_source, it->second.name, *local, old->second.source);
+				return;
+			}
+			variant.id = same != g_itemIcons.end() ? same->second.id : "i" + std::to_string(g_itemIcons.size() + 1);
+			variant.text = a_key;
+			variant.source = a_source;
+			if (Settings::Get().debugLog) {
+				REX::INFO("{}: {}|{:X} = {:08X} -> icon {} ({})", a_source, it->second.name, *local, id, variant.id, a_value);
+			}
+			g_itemIcons.emplace(id, std::move(variant));
+		}
+
 		// The plugin and local FormID of a runtime FormID; nullopt for a form made during the game.
 		std::optional<std::pair<std::string, std::uint32_t>> PluginOf(std::uint32_t a_formID)
 		{
@@ -811,6 +868,7 @@ namespace SUII::Rules
 		g_patterns.clear();
 		g_colors.clear();
 		g_variantRules.clear();
+		g_itemIcons.clear();
 		{
 			const std::scoped_lock lock(g_composedLock);
 			g_composed.clear();
@@ -920,6 +978,8 @@ namespace SUII::Rules
 				AddPattern(line.key, line.value, line.section == "namecolors", true, line.source);
 			} else if (line.section == "variants") {
 				AddVariant(line.key, line.value, line.source);
+			} else if (line.section == "itemicons") {
+				AddItemIcon(line.key, line.value, line.source, missingPlugins);
 			} else if (line.section == "nameicons") {
 				AddNameIcon(line.key, line.value, line.source);
 			} else if (line.section == "damagecolors") {
@@ -928,14 +988,14 @@ namespace SUII::Rules
 				const std::scoped_lock lock(g_userLock);
 				AddItemColor(line.key, line.value, line.note, line.source, missingPlugins);
 			} else if (line.section != "tags") {
-				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [ItemColors], [Variants], "
-						  "[NameIcons] and [DamageColors]",
+				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [ItemColors], [ItemIcons], "
+						  "[Variants], [NameIcons] and [DamageColors]",
 					line.source, line.key);
 			}
 		}
-		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns, {} item colors, {} variants, {} name icons",
-			files.size(), g_tags.size(), g_items.size(), g_patterns.size(), g_colors.size(), g_itemColors.size(), g_variantRules.size(),
-			g_nameIconRules.size());
+		REX::INFO("Rules: {} files, {} tags, {} items, {} tag patterns, {} color patterns, {} item colors, {} item icons, {} variants, {} name icons",
+			files.size(), g_tags.size(), g_items.size(), g_patterns.size(), g_colors.size(), g_itemColors.size(), g_itemIcons.size(),
+			g_variantRules.size(), g_nameIconRules.size());
 		if (!g_userFile.empty()) {
 			REX::INFO("{}: {} colors picked in game ({} for items in this load order)", kUserFile, g_userFile.size(), g_userColors.size());
 		}
@@ -1091,12 +1151,18 @@ namespace SUII::Rules
 
 	const Variant* VariantFor(const Entry& a_entry)
 	{
-		if (g_variantRules.empty() || a_entry.tag.empty()) {
-			return nullptr;
-		}
-		const auto     tag = Lower(a_entry.tag);
-		const auto*    facts = static_cast<const Facts*>(nullptr);
 		const Variant* icon = nullptr;  // a "next" line the item meets: its icon, the color of a line below
+		if (const auto it = g_itemIcons.find(a_entry.formID); it != g_itemIcons.end()) {
+			if (!it->second.colorNext) {
+				return &it->second;
+			}
+			icon = &it->second;
+		}
+		if (g_variantRules.empty() || a_entry.tag.empty()) {
+			return icon;
+		}
+		const auto  tag = Lower(a_entry.tag);
+		const auto* facts = static_cast<const Facts*>(nullptr);
 		for (const auto& rule : g_variantRules) {
 			if (std::ranges::none_of(rule.tagGlobs, [&](const std::string& a_glob) { return GlobMatch(a_glob, tag); })) {
 				continue;
@@ -1165,7 +1231,7 @@ namespace SUII::Rules
 		return html;
 	}
 
-	std::size_t VariantCount() { return g_variantRules.size(); }
+	std::size_t VariantCount() { return g_variantRules.size() + g_itemIcons.size(); }
 	std::size_t NameIconCount() { return g_nameIconRules.size(); }
 	bool        WantsQuestItems() { return g_wantsQuest; }
 

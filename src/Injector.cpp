@@ -1,5 +1,6 @@
 #include "Injector.h"
 
+#include "MoviePatch.h"
 #include "OSF.h"
 #include "QuestItems.h"
 #include "Rules.h"
@@ -91,6 +92,7 @@ namespace SUII::Injector
 			Clock::time_point    lastLibrarySearch{};
 			std::vector<IconLoad> loads;
 			bool                 tagsAdded{ false };
+			bool                 iconRows{ false };  // its movie's rows draw the items' own icon tags (MoviePatch::IconRows)
 			std::unordered_set<std::string> probed;  // lists already probed (with item entries), once per game session
 			std::unordered_set<std::string> missingTags;
 		};
@@ -653,8 +655,9 @@ namespace SUII::Injector
 				if (i >= limit) {
 					break;
 				}
-				Value fid, name, starName, filter, parsed, tag;
+				Value fid, name, starName, filter, parsed, tag, iconTag;
 				entry.GetMember("uFormID", &fid);
+				entry.GetMember(SwfPatch::kIconTagKey, &iconTag);
 				entry.GetMember("sName", &name);
 				entry.GetMember("_starUI_sName", &starName);
 				entry.GetMember("iFilterFlag", &filter);
@@ -666,19 +669,22 @@ namespace SUII::Injector
 				const std::string rule = id && Rules::TagFor(*id) ? " rule \"" + *Rules::TagFor(*id) + "\"" : "";
 				const std::string other = starName.IsUndefined() ? "" : " shown as \"" + Str(starName) + "\"";
 				const std::string editorID = id ? Rules::EditorID(*id) : "";
-				REX::INFO("  [{}] {} {} {} \"{}\"{} filter {} StarUI tag {}{}", i, id ? std::format("{:08X}", *id) : "no-uFormID(" + Str(fid) + ")",
+				const std::string icon = iconTag.IsString() || iconTag.IsStringW() ? " icon \"" + Str(iconTag) + "\"" : "";
+				REX::INFO("  [{}] {} {} {} \"{}\"{} filter {} StarUI tag {}{}{}", i, id ? std::format("{:08X}", *id) : "no-uFormID(" + Str(fid) + ")",
 					id ? Rules::Describe(*id) : "?", editorID.empty() ? "-" : editorID, Str(name), other, Str(filter),
-					hasParsed ? "\"" + Str(tag) + "\"" : "<not parsed yet>", rule);
+					hasParsed ? "\"" + Str(tag) + "\"" : "<not parsed yet>", icon, rule);
 				++i;
 			}
 		}
 
 		// ------------------------------------------------------------------ an item's own copy of its tag
 		// StarUI keeps one icon class and one color per tag (tagsToClass[tag]), so an item with an icon
-		// or color of its own ([Variants], [Colors]) gets a copy of its tag, "pistol~v2" or
+		// or color of its own ([ItemIcons], [Variants], [Colors]) gets a copy of its tag, "pistol~v2" or
 		// "shirt~4C8DF0" (or both, "pistol~v2~F06A50"): the same definition but for the icon and color,
-		// added to the table the first time it's needed. StarUI also groups the sidebar by tag, so each
-		// copy is a group of its own.
+		// added to the table the first time it's needed. StarUI groups and filters its sidebar by tag:
+		// with its rows patched (MoviePatch::IconRows), the copy only goes to the item's rows
+		// (entry[SwfPatch::kIconTagKey]) and the item keeps its tag and its sidebar group; without, the
+		// copy takes the tag's place, and is a sidebar group of its own.
 		std::mutex                      g_variantLock;
 		std::unordered_set<std::string> g_variants;  // every copy handed out (StarUI is given pointers into it)
 
@@ -920,7 +926,18 @@ namespace SUII::Injector
 			++a_counts.matched;
 			std::string wanted = info.tag;
 			if (const char* own = MakeVariant(a_root, a_table, wanted, variant, color)) {
-				wanted = own;
+				if (!a_menu.iconRows) {
+					wanted = own;
+				} else if (Value shown; !a_entry.GetMember(SwfPatch::kIconTagKey, &shown) || Text(shown) != own) {
+					// The item keeps its tag (the rule's, else StarUI's); its rows show its copy.
+					a_entry.SetMember(SwfPatch::kIconTagKey, Value(own));
+					++a_counts.changed;
+					if (Settings::Get().debugLog) {
+						Value name;
+						a_entry.GetMember("sName", &name);
+						REX::INFO("{}: {:08X} ({}) \"{}\" icon \"{}\" (tag \"{}\")", a_menu.name, *id, Rules::Describe(*id), Str(name), own, wanted);
+					}
+				}
 			}
 			if (wanted.empty() || current == wanted) {
 				return;
@@ -1004,9 +1021,11 @@ namespace SUII::Injector
 
 		// The patched parser also calls tagsToClass[kFinishKey](entry.uFormID, parsed.tag, tagsToClass,
 		// entry) just before it looks up the definition of the entry's tag, whoever chose it, for every
-		// entry. The plugin answers with the item's own copy of the tag when a [Variants] or [Colors]
-		// rule gives it an icon or color of its own (nothing otherwise, and the parser keeps the tag),
-		// and adds the item's [NameIcons] to the entry.
+		// entry. The plugin answers with the item's own copy of the tag when an [ItemIcons], [Variants]
+		// or [Colors] rule gives it an icon or color of its own (nothing otherwise), and adds the item's
+		// [NameIcons] to the entry. The parser puts the answer in entry[SwfPatch::kIconTagKey], where
+		// the patched rows find it, and the item keeps its tag; in a movie without the rows patched, it
+		// takes the tag's place.
 		constexpr auto kFinishKey = SwfPatch::kFinishKey;
 
 		void ParserFinishes(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
@@ -1536,7 +1555,8 @@ namespace SUII::Injector
 			Value         list;
 			Value         entry;
 			std::uint32_t formID{ 0 };
-			std::string   tag;  // StarUI's tag for it, the item's own copy included
+			std::string   base;  // its tag (the one its own copy, if any, is made from)
+			std::string   icon;  // the tag whose icon its rows show: its own copy, else its tag
 		};
 
 		// The item under the cursor: the selected entry (the list selects the row under the cursor) of
@@ -1556,12 +1576,14 @@ namespace SUII::Injector
 				if ((anyItems && !ref.items) || !Resolve(a_root, ref, &list) || !Shown(list)) {
 					continue;
 				}
-				Value entry, fid, parsed, tag;
+				Value entry, fid, parsed, tag, own;
 				if (!list.GetMember("selectedEntry", &entry) || !entry.IsObject() || !entry.GetMember("uFormID", &fid) || !UInt(fid) ||
 					!entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject() || !parsed.GetMember("tag", &tag)) {
 					continue;
 				}
-				Hovered     hovered{ list, entry, *UInt(fid), Text(tag) };
+				entry.GetMember(SwfPatch::kIconTagKey, &own);
+				const auto  current = Text(tag), copy = Text(own);
+				Hovered     hovered{ list, entry, *UInt(fid), current.substr(0, current.find('~')), copy.empty() ? current : copy };
 				const Value args[]{ Value(stageX), Value(stageY), Value(false) };
 				Value       hit;
 				if (list.Invoke("hitTestPoint", &hit, args, 3) && hit.IsBoolean() && hit.GetBoolean()) {
@@ -1610,9 +1632,13 @@ namespace SUII::Injector
 		}
 
 		// Back to the tag the entry's own copy was made from (base~...), with its definition, so that
-		// TagEntry makes the copy again with the item's new color.
+		// TagEntry makes the copy again with the item's new color: the rows' copy goes, and a copy that
+		// took the tag's place gives it back.
 		bool ResetTag(Value& a_entry, Value& a_table)
 		{
+			if (Value own; a_entry.GetMember(SwfPatch::kIconTagKey, &own) && !own.IsUndefined()) {
+				a_entry.SetMember(SwfPatch::kIconTagKey, Value());
+			}
 			Value parsed, tag;
 			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject() || !parsed.GetMember("tag", &tag)) {
 				return false;
@@ -1767,7 +1793,7 @@ namespace SUII::Injector
 			ClosePicker(a_root);  // one left over from before, if any
 
 			const auto  id = hovered->formID;
-			const auto  base = hovered->tag.substr(0, hovered->tag.find('~'));
+			const auto& base = hovered->base;
 			const auto& palette = Settings::Get().colorPalette;
 			std::vector<std::optional<std::uint32_t>> cells(palette.begin(), palette.end());
 			cells.insert(cells.begin() + static_cast<std::ptrdiff_t>(cells.size() / 2), std::nullopt);  // the middle of a 3 x 3 grid
@@ -1809,7 +1835,7 @@ namespace SUII::Injector
 				}
 
 				Value       icon;
-				const Value iconArgs[]{ Value(hovered->tag.c_str()), Value(static_cast<std::int32_t>(kPickerIcon)), Value(true) };
+				const Value iconArgs[]{ Value(hovered->icon.c_str()), Value(static_cast<std::int32_t>(kPickerIcon)), Value(true) };
 				if (formTags.Invoke("getIconByTag", &icon, iconArgs, 3) && icon.IsDisplayObject()) {
 					if (color) {
 						Tint(a_root, icon, *color);
@@ -1864,8 +1890,8 @@ namespace SUII::Injector
 			}
 			g_picker = { a_menu.movie, &a_menu, id, std::move(cells) };
 			if (Settings::Get().debugLog) {
-				REX::INFO("{}: color picker for {:08X} ({}, \"{}\", tag \"{}\"): {} cells, {} with the item's icon; usual color {}, picked {}",
-					a_menu.name, id, Rules::Describe(id), Rules::Name(id), hovered->tag, g_picker.cells.size(), icons,
+				REX::INFO("{}: color picker for {:08X} ({}, \"{}\", tag \"{}\", icon \"{}\"): {} cells, {} with the item's icon; usual color {}, picked {}",
+					a_menu.name, id, Rules::Describe(id), Rules::Name(id), base, hovered->icon, g_picker.cells.size(), icons,
 					usual ? std::format("{:06X}", *usual) : std::string("none"), chosen ? std::format("{:06X}", *chosen) : std::string("none"));
 			}
 			return true;
@@ -1982,6 +2008,10 @@ namespace SUII::Injector
 					return;
 				}
 				a_menu.tagsAdded = true;
+				a_menu.iconRows = MoviePatch::IconRows(IsHud(a_menu) ? "hudrolloveractivationwidget" : Lower(a_menu.name));
+				REX::INFO("{}: {}", a_menu.name, a_menu.iconRows ?
+				                                     "items with icons or colors of their own keep their tags (and StarUI's sidebar groups); their rows show their own" :
+				                                     "items with icons or colors of their own get a copy of their tag (StarUI's rows aren't patched), each a sidebar group of its own");
 				const bool haveDomain = !a_menu.library.path.empty() && Resolve(root, a_menu.library, &library) && DomainOf(library, &domain);
 				AddTags(root, a_menu, table, haveDomain ? &domain : nullptr);
 				AnswerParser(root, a_menu, table);

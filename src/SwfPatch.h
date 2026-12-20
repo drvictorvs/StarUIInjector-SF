@@ -15,6 +15,11 @@ namespace SUII::SwfPatch
 	inline constexpr const char* kAskKey = "__starUIInjectorTag";      // the item's tag
 	inline constexpr const char* kFinishKey = "__starUIInjectorFinish";  // the item's own copy of its tag, and its name
 
+	// The keys StarUI's patched rows read on an entry: the tag whose icon and color the item's rows
+	// show (the plugin's), and the ParsedItem the rows make from it (theirs).
+	inline constexpr const char* kIconTagKey = "_starUIInjectorIconTag";
+	inline constexpr const char* kIconKey = "_starUIInjectorIcon";
+
 	enum class Outcome
 	{
 		kPatched,         // swf holds the patched movie
@@ -28,6 +33,7 @@ namespace SUII::SwfPatch
 		Outcome                   outcome{ Outcome::kFailed };
 		std::vector<std::uint8_t> swf;  // with kPatched: the patched movie (CWS)
 		std::string               message;
+		bool                      iconRows{ false };  // with kPatched: its rows draw the items' own icon tags
 	};
 
 	// In ItemParserFormId.parseItemEntries, right after `parsed = new ParsedItem()`, inserts what
@@ -45,9 +51,17 @@ namespace SUII::SwfPatch
 	//
 	//     var finish = tagsToClass["__starUIInjectorFinish"];  // local 6 again
 	//     if (finish) {
-	//         finish = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
-	//         if (finish) parsed.tag = finish;
+	//         entry._starUIInjectorIconTag = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
 	//     }
+	//
+	// so the item keeps its tag (StarUI's sidebar groups and filters by it) and the plugin's answer,
+	// the item's own copy of the tag with its icon and color, goes to the item's rows: every
+	// `tagHolder.setTagIcon(entry._starUIParsed as ParsedItem)` in the movie (InvItemColed.updateCols
+	// in the menus, LootListEntry.updateCols in StarUI HUD's loot list) draws a ParsedItem made from
+	// entry._starUIInjectorIconTag instead, when there is one (kept in entry._starUIInjectorIcon, and
+	// made again when the tag changes). A movie with no such rows gets the parser patch alone, with
+	// the answer going to parsed.tag: the item's copy of its tag replaces its tag, and is a sidebar
+	// group of its own.
 	//
 	// Every anchor is checked; anything unexpected leaves the movie as it is.
 	Result PatchStarUIParser(std::span<const std::uint8_t> a_swf);

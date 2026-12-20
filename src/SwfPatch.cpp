@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 #include <zlib.h>
@@ -123,6 +124,7 @@ namespace SUII::SwfPatch
 		{
 			std::uint8_t  kind{ 0 };
 			std::uint32_t name{ 0 };   // string index, 0 if none
+			std::uint32_t ns{ 0 };     // for QName / QNameA
 			std::uint32_t nsset{ 0 };  // for Multiname / MultinameA
 		};
 
@@ -253,7 +255,7 @@ namespace SUII::SwfPatch
 				switch (m.kind) {
 				case 0x07:  // QName
 				case 0x0D:
-					r.u30();
+					m.ns = r.u30();
 					m.name = r.u30();
 					break;
 				case 0x0F:  // RTQName
@@ -378,10 +380,11 @@ namespace SUII::SwfPatch
 
 		namespace Op
 		{
-			constexpr std::uint8_t kKill = 0x08, kJump = 0x10, kIfTrue = 0x11, kIfFalse = 0x12, kLookupSwitch = 0x1B;
-			constexpr std::uint8_t kPushByte = 0x24, kDup = 0x2A, kCall = 0x41, kConstructProp = 0x4A, kFindPropStrict = 0x5D;
-			constexpr std::uint8_t kSetProperty = 0x61, kGetLocal = 0x62, kSetLocal = 0x63, kGetGlobalScope = 0x64;
-			constexpr std::uint8_t kGetProperty = 0x66, kConvertB = 0x76, kCoerce = 0x80, kNot = 0x96, kGetLocal3 = 0xD3;
+			constexpr std::uint8_t kKill = 0x08, kJump = 0x10, kIfTrue = 0x11, kIfFalse = 0x12, kIfStrictEq = 0x19, kLookupSwitch = 0x1B;
+			constexpr std::uint8_t kPushByte = 0x24, kPop = 0x29, kDup = 0x2A, kSwap = 0x2B, kCall = 0x41, kConstructProp = 0x4A;
+			constexpr std::uint8_t kCallPropVoid = 0x4F, kFindPropStrict = 0x5D, kGetLex = 0x60, kSetProperty = 0x61, kGetLocal = 0x62;
+			constexpr std::uint8_t kSetLocal = 0x63, kGetGlobalScope = 0x64, kGetProperty = 0x66, kConvertB = 0x76, kCoerce = 0x80;
+			constexpr std::uint8_t kAsTypeLate = 0x87, kNot = 0x96, kGetLocal1 = 0xD1, kGetLocal3 = 0xD3;
 		}
 
 		struct Ins
@@ -449,11 +452,148 @@ namespace SUII::SwfPatch
 			return list;
 		}
 
+		// ------------------------------------------------------------------ splicing code
+		// A block of inserted code. Its branches either stay inside it or go to StarUI's code; their
+		// offsets are filled in once everything has its place.
+		enum class To
+		{
+			kHere,      // an offset in this block
+			kTarget,    // where a branch to StarUI's instruction at this (old) offset lands now
+			kPosition,  // where StarUI's instruction at this (old) offset is now
+		};
+		struct Block
+		{
+			std::vector<std::uint8_t>                             code;
+			std::vector<std::tuple<std::size_t, To, std::size_t>> branches;  // (s24 position, kind, offset)
+
+			void op(std::uint8_t a_op) { code.push_back(a_op); }
+			void opU(std::uint8_t a_op, std::uint32_t a_v)
+			{
+				code.push_back(a_op);
+				PutU30(code, a_v);
+			}
+			void opUU(std::uint8_t a_op, std::uint32_t a_v, std::uint32_t a_w)
+			{
+				code.push_back(a_op);
+				PutU30(code, a_v);
+				PutU30(code, a_w);
+			}
+			std::size_t opJ(std::uint8_t a_op, To a_to, std::size_t a_offset = 0)
+			{
+				code.push_back(a_op);
+				branches.emplace_back(code.size(), a_to, a_offset);
+				code.insert(code.end(), { 0, 0, 0 });
+				return branches.size() - 1;
+			}
+			void land(std::size_t a_branch) { std::get<2>(branches[a_branch]) = code.size(); }  // a kHere branch: here
+		};
+
+		// A block put in a method's code at an old offset, in place of a_removed bytes of it (0: put
+		// before the instruction there). A branch of StarUI's to that offset runs the block first.
+		struct Edit
+		{
+			std::size_t at{};
+			std::size_t removed{};
+			Block       block;
+		};
+
+		// The method's code with the edits made (sorted by offset, not overlapping) and every branch,
+		// StarUI's and the blocks', pointing where it should.
+		std::vector<std::uint8_t> Splice(std::span<const std::uint8_t> a_code, const std::vector<Ins>& a_list, const std::vector<Edit>& a_edits)
+		{
+			const auto grow = [](const Edit& e) { return static_cast<std::int64_t>(e.block.code.size()) - static_cast<std::int64_t>(e.removed); };
+			// Inside a removed range (past its start): gone.
+			const auto removed = [&](std::int64_t o) {
+				return std::ranges::any_of(a_edits, [&](const Edit& e) {
+					return e.removed && o > static_cast<std::int64_t>(e.at) && o < static_cast<std::int64_t>(e.at + e.removed);
+				});
+			};
+			// Where a branch to StarUI's old offset lands now: on the block put there, if any.
+			const auto target = [&](std::int64_t o) {
+				if (removed(o)) {
+					throw Bad("a branch lands inside code the patch replaces");
+				}
+				std::int64_t at = o;
+				for (const auto& e : a_edits) {
+					if (static_cast<std::int64_t>(e.at) < o) {
+						at += grow(e);
+					}
+				}
+				return at;
+			};
+			// Where StarUI's instruction at an old offset is now: after a block put before it.
+			const auto position = [&](std::int64_t o) {
+				std::int64_t at = target(o);
+				for (const auto& e : a_edits) {
+					if (static_cast<std::int64_t>(e.at) == o && e.removed == 0) {
+						at += static_cast<std::int64_t>(e.block.code.size());
+					}
+				}
+				return at;
+			};
+
+			std::vector<std::uint8_t> out;
+			std::size_t               cursor = 0;
+			for (const auto& e : a_edits) {
+				if (e.at < cursor || e.at + e.removed > a_code.size()) {
+					throw Bad("edits out of order");
+				}
+				out.insert(out.end(), a_code.begin() + static_cast<std::ptrdiff_t>(cursor), a_code.begin() + static_cast<std::ptrdiff_t>(e.at));
+				Append(out, e.block.code);
+				cursor = e.at + e.removed;
+			}
+			out.insert(out.end(), a_code.begin() + static_cast<std::ptrdiff_t>(cursor), a_code.end());
+
+			for (const auto& e : a_edits) {
+				const auto start = target(static_cast<std::int64_t>(e.at));
+				for (const auto& [s24, to, offset] : e.block.branches) {
+					const auto from = start + static_cast<std::int64_t>(s24) + 3;  // the end of the branch instruction
+					const auto o = static_cast<std::int64_t>(offset);
+					const auto dest = to == To::kHere ? start + o : to == To::kTarget ? target(o) : position(o);
+					PutS24(out.data() + start + static_cast<std::int64_t>(s24), static_cast<std::int32_t>(dest - from));
+				}
+			}
+			// StarUI's own branches, for the code that moved. Offsets count from the end of the
+			// instruction (from its start for lookupswitch), and every instruction keeps its size, so
+			// only where things sit changes.
+			for (const auto& i : a_list) {
+				const auto o = static_cast<std::int64_t>(i.offset);
+				if (removed(o) || std::ranges::any_of(a_edits, [&](const Edit& e) { return e.removed && e.at == i.offset; })) {
+					continue;  // replaced (checked to hold no branch)
+				}
+				const auto start = position(o);
+				const auto base = i.op == Op::kLookupSwitch ? start : start + static_cast<std::int64_t>(i.length);
+				for (std::size_t k = 0; k < i.targets.size(); ++k) {
+					const auto at = start + static_cast<std::int64_t>(i.s24At[k] - i.offset);
+					PutS24(out.data() + at, static_cast<std::int32_t>(target(i.targets[k]) - base));
+				}
+			}
+			return out;
+		}
+
+		// A method body with new code (and no exception handlers, which the patch never touches).
+		std::vector<std::uint8_t> Rebuild(std::span<const std::uint8_t> a_abc, const Body& a_body, std::span<const std::uint8_t> a_code,
+			std::uint32_t a_maxStack, std::uint32_t a_localCount)
+		{
+			std::vector<std::uint8_t> out;
+			PutU30(out, a_body.method);
+			PutU30(out, a_maxStack);
+			PutU30(out, a_localCount);
+			PutU30(out, a_body.initScope);
+			PutU30(out, a_body.maxScope);
+			PutU30(out, static_cast<std::uint32_t>(a_code.size()));
+			Append(out, a_code);
+			PutU30(out, 0);  // exceptions
+			Append(out, a_abc.subspan(a_body.afterExceptions, a_body.end - a_body.afterExceptions));
+			return out;
+		}
+
 		// ------------------------------------------------------------------ the patch
 		struct Patched
 		{
 			std::vector<std::uint8_t> abc;
 			std::string               note;
+			std::uint32_t             rows{ 0 };
 		};
 
 		std::optional<Patched> PatchAbc(std::span<const std::uint8_t> a_bytes, Outcome& a_outcome, std::string& a_message)
@@ -465,15 +605,16 @@ namespace SUII::SwfPatch
                 return std::nullopt;
 			};
 
-			// ItemParserFormId.parseItemEntries
-			std::optional<std::uint32_t> method;
-			for (std::size_t c = 0; c < abc.instanceNames.size() && !method; ++c) {
-				if (abc.Name(abc.instanceNames[c]) != "ItemParserFormId") {
-					continue;
-				}
+			// Class.method for each instance method, for the log.
+			std::unordered_map<std::uint32_t, std::string> methodNames;
+			std::optional<std::uint32_t>                   method;  // ItemParserFormId.parseItemEntries
+			for (std::size_t c = 0; c < abc.instanceNames.size(); ++c) {
 				for (const auto& t : abc.instanceTraits[c]) {
-					if (t.kind == 1 && abc.Name(t.name) == "parseItemEntries") {
-						method = t.index;
+					if (t.kind == 1) {
+						methodNames.try_emplace(t.index, std::string(abc.Name(abc.instanceNames[c])) + "." + std::string(abc.Name(t.name)));
+						if (abc.Name(abc.instanceNames[c]) == "ItemParserFormId" && abc.Name(t.name) == "parseItemEntries") {
+							method = t.index;
+						}
 					}
 				}
 			}
@@ -503,7 +644,7 @@ namespace SUII::SwfPatch
 			for (std::size_t k = 0; k + 4 < list.size(); ++k) {
 				if (named(list[k], Op::kFindPropStrict, "ParsedItem") && named(list[k + 1], Op::kConstructProp, "ParsedItem") &&
 					list[k + 1].b == 0 && named(list[k + 2], Op::kCoerce, "ParsedItem") && local(list[k + 3], Op::kSetLocal, 5)) {
-					first.push_back(k + 4);
+					first.push_back(k);
 				}
 			}
 			// Anchor 2: getlocal 5; getproperty tag; not; iffalse; getlocal 4; getproperty iFilterFlag; pushbyte 2
@@ -526,25 +667,38 @@ namespace SUII::SwfPatch
 					define.push_back(k);
 				}
 			}
-			if (first.size() != 1 || check.size() != 1 || define.size() != 1) {
-				return fail(Outcome::kFailed, "the parser's anchors aren't there once each (" + std::to_string(first.size()) + ", " +
-				                                  std::to_string(check.size()) + ", " + std::to_string(define.size()) + ")");
+			// The table: getlex FormTags; getproperty tagsToClass
+			std::vector<std::size_t> table;
+			for (std::size_t k = 0; k + 1 < list.size(); ++k) {
+				if (named(list[k], Op::kGetLex, "FormTags") && named(list[k + 1], Op::kGetProperty, "tagsToClass")) {
+					table.push_back(k);
+				}
 			}
-			const auto P = list[first[0]].offset;   // StarUI's branches start here
-			const auto C = list[check[0]].offset;   // StarUI's check after its branches
-			const auto T = list[define[0]].offset;  // where StarUI looks up the tag's definition
+			if (first.size() != 1 || check.size() != 1 || define.size() != 1 || table.size() != 1) {
+				return fail(Outcome::kFailed, "the parser's anchors aren't there once each (" + std::to_string(first.size()) + ", " +
+				                                  std::to_string(check.size()) + ", " + std::to_string(define.size()) + ", " +
+				                                  std::to_string(table.size()) + ")");
+			}
+			const auto P = list[first[0] + 4].offset;  // StarUI's branches start here
+			const auto C = list[check[0]].offset;      // StarUI's check after its branches
+			const auto T = list[define[0]].offset;     // where StarUI looks up the tag's definition
 			if (!(P < C && C < T)) {
 				return fail(Outcome::kFailed, "the parser's anchors are in an unexpected order");
 			}
 			const auto mnGetTag = list[check[0] + 1].a;
-			std::optional<std::uint32_t> mnSetTag, mnId;
+			const auto mnFindParsed = list[first[0]].a, mnNewParsed = list[first[0] + 1].a;
+			const auto mnDynamic = list[define[0] + 7].a;  // [MultinameL]: table[tag]
+			const auto mnFormTags = list[table[0]].a, mnTagsToClass = list[table[0] + 1].a;
+			std::optional<std::uint32_t> mnSetTag, mnSetTagDef, mnId;
 			std::size_t                  local6 = 0;
 			for (const auto& i : list) {
-				if (named(i, Op::kSetProperty, "tag")) {
-					if (mnSetTag && *mnSetTag != i.a) {
-						return fail(Outcome::kFailed, "parsed.tag is set through more than one name");
+				for (const auto& [want, name] : { std::pair{ &mnSetTag, "tag" }, std::pair{ &mnSetTagDef, "tagDef" } }) {
+					if (named(i, Op::kSetProperty, name)) {
+						if (*want && **want != i.a) {
+							return fail(Outcome::kFailed, std::string("parsed.") + name + " is set through more than one name");
+						}
+						*want = i.a;
 					}
-					mnSetTag = i.a;
 				}
 				if (named(i, Op::kGetProperty, "uFormID")) {
 					if (mnId && *mnId != i.a) {
@@ -561,47 +715,142 @@ namespace SUII::SwfPatch
 					}
 				}
 			}
-			if (!mnSetTag || !mnId || abc.multinames[*mnId].kind != 0x09 || local6 != 3) {
-				return fail(Outcome::kFailed, "the parser doesn't use parsed.tag, entry.uFormID and local 6 as expected");
+			if (!mnSetTag || !mnSetTagDef || !mnId || abc.multinames[*mnId].kind != 0x09 || local6 != 3) {
+				return fail(Outcome::kFailed, "the parser doesn't use parsed.tag, parsed.tagDef, entry.uFormID and local 6 as expected");
 			}
 			if (abc.strings.size() < 2 || abc.multinames.size() < 2) {
 				return fail(Outcome::kFailed, "empty constant pools");
 			}
 
 			// The new strings and multinames go at the end of their pools.
-			const auto askString = static_cast<std::uint32_t>(abc.strings.size());
-			const auto finishString = askString + 1;
-			const auto askName = static_cast<std::uint32_t>(abc.multinames.size());
-			const auto finishName = askName + 1;
-			const auto nsset = abc.multinames[*mnId].nsset;
-
-			// A block of inserted code. Its branches either stay inside it or go to StarUI's code;
-			// their offsets are filled in once everything has its place.
-			enum class To
-			{
-				kHere,      // an offset in this block
-				kTarget,    // where a branch to StarUI's instruction at this (old) offset lands now
-				kPosition,  // where StarUI's instruction at this (old) offset is now
+			const char* const newStrings[]{ kAskKey, kFinishKey, kIconTagKey, kIconKey };
+			const auto        stringOf = [&](const char* a_key) {
+                return static_cast<std::uint32_t>(abc.strings.size() + (std::ranges::find(newStrings, a_key) - std::begin(newStrings)));
 			};
-			struct Block
-			{
-				std::vector<std::uint8_t>                             code;
-				std::vector<std::tuple<std::size_t, To, std::size_t>> branches;  // (s24 position, kind, offset)
-
-				void op(std::uint8_t a_op) { code.push_back(a_op); }
-				void opU(std::uint8_t a_op, std::uint32_t a_v)
-				{
-					code.push_back(a_op);
-					PutU30(code, a_v);
-				}
-				std::size_t opJ(std::uint8_t a_op, To a_to, std::size_t a_offset = 0)
-				{
-					code.push_back(a_op);
-					branches.emplace_back(code.size(), a_to, a_offset);
-					code.insert(code.end(), { 0, 0, 0 });
-					return branches.size() - 1;
-				}
+			std::vector<Multiname> newNames;
+			const auto             nameOf = [&](const Multiname& a_like, const char* a_key) {
+                Multiname m = a_like;
+                m.name = stringOf(a_key);
+                const auto it = std::ranges::find_if(newNames, [&](const Multiname& n) {
+                    return n.kind == m.kind && n.name == m.name && n.ns == m.ns && n.nsset == m.nsset;
+                });
+                if (it != newNames.end()) {
+                    return static_cast<std::uint32_t>(abc.multinames.size() + (it - newNames.begin()));
+                }
+                newNames.push_back(m);
+                return static_cast<std::uint32_t>(abc.multinames.size() + newNames.size() - 1);
 			};
+			const auto& dynamic = abc.multinames[*mnId];  // the keys go in uFormID's namespace set
+			const auto  askName = nameOf(dynamic, kAskKey);
+			const auto  finishName = nameOf(dynamic, kFinishKey);
+
+			// StarUI's rows: InvItemColed.updateCols (the menus), LootListEntry.updateCols (StarUI HUD's
+			// loot list). Each draws its item's icon with
+			//     tagHolder.setTagIcon(entry._starUIParsed as ParsedItem)
+			// and is made to draw it from the item's own icon tag instead, when the plugin gave it one:
+			//     var t = entry[kIconTagKey];
+			//     var p = entry._starUIParsed;
+			//     if (t) {
+			//         p = entry[kIconKey];                       // made once, again when t changes
+			//         if (!p || p.tag !== t) {
+			//             p = new ParsedItem(); p.tag = t; p.tagDef = FormTags.tagsToClass[t];
+			//             entry[kIconKey] = p;
+			//         }
+			//     }
+			//     tagHolder.setTagIcon(p as ParsedItem)
+			// The item keeps its tag (_starUIParsed.tag), by which StarUI groups and filters its
+			// sidebar: only its icon changes.
+			struct Row
+			{
+				std::size_t               body;
+				std::vector<std::uint8_t> bytes;
+			};
+			std::vector<Row> rows;
+			std::string      rowNames;
+			for (std::size_t b = 0; b < abc.bodies.size(); ++b) {
+				const auto& rowBody = abc.bodies[b];
+				if (rowBody.method == *method || rowBody.exceptionCount != 0) {
+					continue;
+				}
+				const auto       rowCode = a_bytes.subspan(rowBody.codeStart, rowBody.codeEnd - rowBody.codeStart);
+				std::vector<Ins> rowList;
+				try {
+					rowList = Decode(rowCode);
+				} catch (const Bad&) {
+					continue;  // not a row; whatever it holds
+				}
+				std::vector<Edit> edits;
+				for (std::size_t k = 0; k + 5 <= rowList.size(); ++k) {
+					if (rowList[k].op != Op::kGetLocal1 || !named(rowList[k + 1], Op::kGetProperty, "_starUIParsed") ||
+						!named(rowList[k + 2], Op::kGetLex, "ParsedItem") || rowList[k + 3].op != Op::kAsTypeLate ||
+						!named(rowList[k + 4], Op::kCallPropVoid, "setTagIcon") || rowList[k + 4].b != 1) {
+						continue;
+					}
+					const auto& parsedName = abc.multinames[rowList[k + 1].a];
+					if (parsedName.kind != 0x07 && parsedName.kind != 0x09) {
+						continue;
+					}
+					const auto iconTagName = nameOf(parsedName, kIconTagKey);
+					const auto iconName = nameOf(parsedName, kIconKey);
+					const auto t = rowBody.localCount;  // a new local for the tag
+					Block      r;
+					r.op(Op::kGetLocal1);
+					r.opU(Op::kGetProperty, iconTagName);  // t
+					r.op(Op::kDup);
+					const auto plain = r.opJ(Op::kIfFalse, To::kHere);
+					r.opU(Op::kSetLocal, t);
+					r.op(Op::kGetLocal1);
+					r.opU(Op::kGetProperty, iconName);  // p
+					r.op(Op::kDup);
+					const auto make1 = r.opJ(Op::kIfFalse, To::kHere);
+					r.op(Op::kDup);
+					r.opU(Op::kGetProperty, mnGetTag);  // p, p.tag
+					r.opU(Op::kGetLocal, t);            // p, p.tag, t
+					const auto done1 = r.opJ(Op::kIfStrictEq, To::kHere);
+					r.land(make1);
+					r.op(Op::kPop);
+					r.opU(Op::kFindPropStrict, mnFindParsed);
+					r.opUU(Op::kConstructProp, mnNewParsed, 0);  // p
+					r.op(Op::kDup);
+					r.opU(Op::kGetLocal, t);
+					r.opU(Op::kSetProperty, *mnSetTag);  // p
+					r.op(Op::kDup);
+					r.opU(Op::kGetLex, mnFormTags);
+					r.opU(Op::kGetProperty, mnTagsToClass);
+					r.opU(Op::kGetLocal, t);
+					r.opU(Op::kGetProperty, mnDynamic);     // p, p, table[t]
+					r.opU(Op::kSetProperty, *mnSetTagDef);  // p
+					r.op(Op::kDup);
+					r.op(Op::kGetLocal1);
+					r.op(Op::kSwap);
+					r.opU(Op::kSetProperty, iconName);  // p
+					const auto done2 = r.opJ(Op::kJump, To::kHere);
+					r.land(plain);
+					r.op(Op::kPop);
+					r.op(Op::kGetLocal1);
+					r.opU(Op::kGetProperty, rowList[k + 1].a);  // entry._starUIParsed
+					r.land(done1);
+					r.land(done2);
+					// The two instructions it replaces must not be branched to past their start.
+					const auto inside = static_cast<std::int64_t>(rowList[k + 1].offset);
+					if (std::ranges::any_of(rowList, [&](const Ins& i) { return std::ranges::find(i.targets, inside) != i.targets.end(); })) {
+						continue;
+					}
+					edits.push_back({ rowList[k].offset, rowList[k + 2].offset - rowList[k].offset, std::move(r) });
+				}
+				if (edits.empty()) {
+					continue;
+				}
+				try {
+					const auto spliced = Splice(rowCode, rowList, edits);
+					rows.push_back({ b, Rebuild(a_bytes, rowBody, spliced, std::max<std::uint32_t>(rowBody.maxStack, 2) + 4, rowBody.localCount + 1) });
+				} catch (const Bad&) {
+					continue;
+				}
+				const auto name = methodNames.find(rowBody.method);
+				rowNames += (rowNames.empty() ? "" : ", ") + (name != methodNames.end() ? name->second : "method " + std::to_string(rowBody.method));
+			}
+			const bool iconRows = !rows.empty();
 
 			// At P:
 			//     var ask = tagsToClass[kAskKey];          // local 6, StarUI's temporary
@@ -629,117 +878,111 @@ namespace SUII::SwfPatch
 			ask.op(Op::kConvertB);
 			ask.opJ(Op::kIfTrue, To::kTarget, C);
 			ask.opJ(Op::kJump, To::kPosition, P);
-			std::get<2>(ask.branches[noAsk]) = ask.code.size();
-			ask.opU(Op::kKill, 6);             // no function
+			ask.land(noAsk);
+			ask.opU(Op::kKill, 6);  // no function
 
 			// At T, which every path to the tag's definition now goes through:
 			//     var finish = tagsToClass[kFinishKey];    // local 6 again
 			//     if (finish) {
+			// with the rows patched (the item keeps its tag; its rows show its own icon tag):
+			//         entry[kIconTagKey] = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
+			// else (the item's own tag takes its place, and is a sidebar group of its own):
 			//         finish = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
-			//         if (finish) parsed.tag = finish;     // the item's own copy of its tag (icon, color)
+			//         if (finish) parsed.tag = finish;
 			//     }
-			Block color;
-			color.op(Op::kGetLocal3);
-			color.opU(Op::kGetProperty, finishName);
-			color.op(Op::kDup);
-			color.opU(Op::kSetLocal, 6);
-			color.op(Op::kConvertB);
-			const auto noColor = color.opJ(Op::kIfFalse, To::kHere);
-			color.opU(Op::kGetLocal, 6);           // color
-			color.op(Op::kGetGlobalScope);         // color, global
-			color.opU(Op::kGetLocal, 4);
-			color.opU(Op::kGetProperty, *mnId);    // color, global, uFormID
-			color.opU(Op::kGetLocal, 5);
-			color.opU(Op::kGetProperty, mnGetTag); // color, global, uFormID, tag
-			color.op(Op::kGetLocal3);              // color, global, uFormID, tag, tagsToClass
-			color.opU(Op::kGetLocal, 4);           // color, global, uFormID, tag, tagsToClass, entry
-			color.opU(Op::kCall, 4);               // answer
-			color.opU(Op::kSetLocal, 6);
-			color.opU(Op::kGetLocal, 6);
-			color.op(Op::kConvertB);
-			const auto noAnswer = color.opJ(Op::kIfFalse, To::kHere);
-			color.opU(Op::kGetLocal, 5);
-			color.opU(Op::kGetLocal, 6);
-			color.opU(Op::kSetProperty, *mnSetTag);
-			std::get<2>(color.branches[noColor]) = color.code.size();
-			std::get<2>(color.branches[noAnswer]) = color.code.size();
-			color.opU(Op::kKill, 6);
-
-			const auto L1 = static_cast<std::int64_t>(ask.code.size());
-			const auto L2 = static_cast<std::int64_t>(color.code.size());
-			const auto iP = static_cast<std::int64_t>(P);
-			const auto iT = static_cast<std::int64_t>(T);
-			// StarUI's instruction at an old offset, now (after the blocks inserted at or before it)...
-			const auto position = [&](std::int64_t o) { return o + (o >= iP ? L1 : 0) + (o >= iT ? L2 : 0); };
-			// ...and where a branch to it lands now: a branch to T runs the color block first.
-			const auto target = [&](std::int64_t o) { return o + (o >= iP ? L1 : 0) + (o > iT ? L2 : 0); };
-
-			std::vector<std::uint8_t> newCode;
-			newCode.reserve(code.size() + ask.code.size() + color.code.size());
-			newCode.insert(newCode.end(), code.begin(), code.begin() + static_cast<std::ptrdiff_t>(P));
-			newCode.insert(newCode.end(), ask.code.begin(), ask.code.end());
-			newCode.insert(newCode.end(), code.begin() + static_cast<std::ptrdiff_t>(P), code.begin() + static_cast<std::ptrdiff_t>(T));
-			newCode.insert(newCode.end(), color.code.begin(), color.code.end());
-			newCode.insert(newCode.end(), code.begin() + static_cast<std::ptrdiff_t>(T), code.end());
-
-			for (const auto& [block, at] : { std::pair{ &ask, iP }, std::pair{ &color, iT + L1 } }) {
-				for (const auto& [s24, to, offset] : block->branches) {
-					const auto from = at + static_cast<std::int64_t>(s24) + 3;  // the end of the branch instruction
-					const auto o = static_cast<std::int64_t>(offset);
-					const auto dest = to == To::kHere ? at + o : to == To::kTarget ? target(o) : position(o);
-					PutS24(newCode.data() + at + static_cast<std::int64_t>(s24), static_cast<std::int32_t>(dest - from));
-				}
+			Block finish;
+			finish.op(Op::kGetLocal3);
+			finish.opU(Op::kGetProperty, finishName);
+			finish.op(Op::kDup);
+			finish.opU(Op::kSetLocal, 6);
+			finish.op(Op::kConvertB);
+			const auto noFinish = finish.opJ(Op::kIfFalse, To::kHere);
+			if (iconRows) {
+				finish.opU(Op::kGetLocal, 4);  // entry
 			}
-			// StarUI's own branches, for the code that moved.
-			// Offsets count from the end of the instruction (from its start for lookupswitch), and every
-			// instruction keeps its size, so only where things sit changes.
-			for (const auto& i : list) {
-				const auto start = position(static_cast<std::int64_t>(i.offset));
-				const auto base = i.op == Op::kLookupSwitch ? start : start + static_cast<std::int64_t>(i.length);
-				for (std::size_t k = 0; k < i.targets.size(); ++k) {
-					const auto at = start + static_cast<std::int64_t>(i.s24At[k] - i.offset);
-					PutS24(newCode.data() + at, static_cast<std::int32_t>(target(i.targets[k]) - base));
-				}
+			finish.opU(Op::kGetLocal, 6);            // ..., finish
+			finish.op(Op::kGetGlobalScope);          // ..., finish, global
+			finish.opU(Op::kGetLocal, 4);
+			finish.opU(Op::kGetProperty, *mnId);     // ..., finish, global, uFormID
+			finish.opU(Op::kGetLocal, 5);
+			finish.opU(Op::kGetProperty, mnGetTag);  // ..., uFormID, tag
+			finish.op(Op::kGetLocal3);               // ..., tag, tagsToClass
+			finish.opU(Op::kGetLocal, 4);            // ..., tagsToClass, entry
+			finish.opU(Op::kCall, 4);                // ..., answer
+			std::size_t noAnswer = 0;
+			if (iconRows) {
+				finish.opU(Op::kSetProperty, nameOf(dynamic, kIconTagKey));
+			} else {
+				finish.opU(Op::kSetLocal, 6);
+				finish.opU(Op::kGetLocal, 6);
+				finish.op(Op::kConvertB);
+				noAnswer = finish.opJ(Op::kIfFalse, To::kHere);
+				finish.opU(Op::kGetLocal, 5);
+				finish.opU(Op::kGetLocal, 6);
+				finish.opU(Op::kSetProperty, *mnSetTag);
+			}
+			finish.land(noFinish);
+			if (!iconRows) {
+				finish.land(noAnswer);
+			}
+			finish.opU(Op::kKill, 6);
+
+			std::vector<Edit> edits;
+			const auto        askSize = ask.code.size(), finishSize = finish.code.size();
+			edits.push_back({ P, 0, std::move(ask) });
+			edits.push_back({ T, 0, std::move(finish) });
+			std::vector<std::uint8_t> parser;
+			try {
+				parser = Rebuild(a_bytes, body, Splice(code, list, edits), std::max<std::uint32_t>(body.maxStack, 7) + 1, body.localCount);
+			} catch (const Bad& e) {
+				return fail(Outcome::kFailed, e.what());
 			}
 
-			// The method body, rebuilt.
-			std::vector<std::uint8_t> newBody;
-			PutU30(newBody, body.method);
-			PutU30(newBody, std::max<std::uint32_t>(body.maxStack, 6) + 1);
-			PutU30(newBody, body.localCount);
-			PutU30(newBody, body.initScope);
-			PutU30(newBody, body.maxScope);
-			PutU30(newBody, static_cast<std::uint32_t>(newCode.size()));
-			Append(newBody, newCode);
-			PutU30(newBody, 0);  // exceptions
-			Append(newBody, a_bytes.subspan(body.afterExceptions, body.end - body.afterExceptions));
-
-			// The ABC, rebuilt around the new pool entries and body.
+			// The ABC, rebuilt around the new pool entries and bodies.
 			const auto putString = [](std::vector<std::uint8_t>& a_out, const char* a_text) {
 				PutU30(a_out, static_cast<std::uint32_t>(std::strlen(a_text)));
 				Append(a_out, std::span(reinterpret_cast<const std::uint8_t*>(a_text), std::strlen(a_text)));
 			};
 			const auto                bytes = a_bytes;
 			std::vector<std::uint8_t> out;
-			out.reserve(bytes.size() + newCode.size() - code.size() + 128);
+			out.reserve(bytes.size() + 1024);
 			Append(out, bytes.subspan(0, abc.stringCountAt));
-			PutU30(out, finishString + 1);
+			PutU30(out, static_cast<std::uint32_t>(abc.strings.size() + std::size(newStrings)));
 			Append(out, bytes.subspan(abc.stringEntriesAt, abc.stringsEnd - abc.stringEntriesAt));
-			putString(out, kAskKey);
-			putString(out, kFinishKey);
-			Append(out, bytes.subspan(abc.stringsEnd, abc.multinameCountAt - abc.stringsEnd));
-			PutU30(out, finishName + 1);
-			Append(out, bytes.subspan(abc.multinameEntriesAt, abc.multinamesEnd - abc.multinameEntriesAt));
-			for (const auto key : { askString, finishString }) {
-				out.push_back(0x09);  // Multiname: the key in uFormID's namespace set
-				PutU30(out, key);
-				PutU30(out, nsset);
+			for (const auto* text : newStrings) {
+				putString(out, text);
 			}
-			Append(out, bytes.subspan(abc.multinamesEnd, body.start - abc.multinamesEnd));
-			Append(out, newBody);
-			Append(out, bytes.subspan(body.end));
-			return Patched{ std::move(out), "parseItemEntries: " + std::to_string(L1) + " bytes inserted at offset " + std::to_string(P) +
-			                                    ", " + std::to_string(L2) + " at " + std::to_string(T) };
+			Append(out, bytes.subspan(abc.stringsEnd, abc.multinameCountAt - abc.stringsEnd));
+			PutU30(out, static_cast<std::uint32_t>(abc.multinames.size() + newNames.size()));
+			Append(out, bytes.subspan(abc.multinameEntriesAt, abc.multinamesEnd - abc.multinameEntriesAt));
+			for (const auto& m : newNames) {
+				out.push_back(m.kind);
+				if (m.kind == 0x07) {  // QName: namespace, name
+					PutU30(out, m.ns);
+					PutU30(out, m.name);
+				} else {  // Multiname: name, namespace set
+					PutU30(out, m.name);
+					PutU30(out, m.nsset);
+				}
+			}
+			std::size_t cursor = abc.multinamesEnd;
+			for (std::size_t b = 0; b < abc.bodies.size(); ++b) {
+				const auto& each = abc.bodies[b];
+				const auto  row = std::ranges::find(rows, b, &Row::body);
+				if (each.method != *method && row == rows.end()) {
+					continue;
+				}
+				Append(out, bytes.subspan(cursor, each.start - cursor));
+				Append(out, each.method == *method ? parser : row->bytes);
+				cursor = each.end;
+			}
+			Append(out, bytes.subspan(cursor));
+			return Patched{ std::move(out),
+				"parseItemEntries: " + std::to_string(askSize) + " bytes inserted at offset " + std::to_string(P) + ", " +
+					std::to_string(finishSize) + " at " + std::to_string(T) +
+					(iconRows ? "; rows draw the items' own icons: " + rowNames :
+								"; no rows found, so items with icons of their own are sidebar groups of their own"),
+				static_cast<std::uint32_t>(rows.size()) };
 		}
 
 		// ------------------------------------------------------------------ the SWF
@@ -871,6 +1114,7 @@ namespace SUII::SwfPatch
 				result.outcome = Outcome::kPatched;
 				result.swf = std::move(out);
 				result.message = patched->note;
+				result.iconRows = patched->rows > 0;
 				return result;
 			}
 			result.outcome = outcome;

@@ -31,6 +31,11 @@
 //   ; UserColors.ini, which the color picker writes, comes before every other file's.
 //   Starfield.esm|2B559C = DC2840
 //
+//   [ItemIcons]
+//   ; Plugin.esm|local FormID = icon class [| fallback ...][, RRGGBB]: one item's icon (and color); the
+//   ; item keeps its tag. Before any [Variants] rule.
+//   Starfield.esm|3A21 = SettledSystemsFood.Item00003A21 | Tags.Soup, D8D060
+//
 // StarUI's icons are written Tags.X, Cats.X, Icon.X or Rarity.X (StarUI's package, M8r.Starfield.Gfx,
 // goes in front); any other class is written in full, such as StarUIInjector.Pants from the plugin's
 // icon library. The first class that exists in the menu is used.
@@ -121,7 +126,9 @@ namespace SUII::Rules
 		std::string                  source;
 	};
 
-	// The first [Variants] rule the entry meets, or nullptr.
+	// The item's [ItemIcons] line, else the first [Variants] rule the entry meets, or nullptr. An
+	// [ItemIcons] line is a variant of whatever tag the item has ("next" for its color takes the color
+	// of the first [Variants] line it meets).
 	const Variant* VariantFor(const Entry& a_entry);
 
 	// [NameIcons]: "condition & condition = character(s), RRGGBB". The icons of every rule the entry
@@ -129,7 +136,7 @@ namespace SUII::Rules
 	// a_spacing pixels after each, as HTML for StarUI's name field; "" for none.
 	std::string NameIcons(const Entry& a_entry, std::size_t a_max, std::uint32_t a_spacing);
 
-	std::size_t VariantCount();
+	std::size_t VariantCount();  // [Variants] rules and [ItemIcons] lines
 	std::size_t NameIconCount();
 	bool        WantsQuestItems();  // some rule has the quest condition
 
