@@ -168,7 +168,7 @@ The build copies `StarUIInjectorSF.dll` and its `.pdb` to `dist/Data/SFSE/Plugin
 
 ## Credits
 
-The icons the `IST_XXXX` classes show are IconSortingTags' (by its author, on [Nexus Mods](https://www.nexusmods.com/starfield/mods/312)), read from its fonts on the player's machine; most of `Misc.ini`'s rules follow its `HeaderRules.txt`. The aid items' and melee weapons' icons are the plugin's own drawings of their models in Starfield, after the pictures of them on the [Starfield Wiki](https://starfield.fandom.com) and the [Fextralife Starfield Wiki](https://starfield.wiki.fextralife.com).
+The icons the `IST_XXXX` classes show are IconSortingTags' (by its author, on [Nexus Mods](https://www.nexusmods.com/starfield/mods/312)), read from its fonts on the player's machine; most of `Misc.ini`'s rules follow its `HeaderRules.txt`. The aid items' and melee weapons' icons are the plugin's own drawings of their models in Starfield, after the pictures of them on the [Starfield Wiki](https://starfield.fandom.com), the [Fextralife Starfield Wiki](https://starfield.wiki.fextralife.com) and [StarfieldWiki.net](https://starfieldwiki.net) (which also gave the melee weapons' EditorIDs).
 
 ## License
 
