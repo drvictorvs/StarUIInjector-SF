@@ -1,0 +1,408 @@
+Tag,FormID,Name,Icon,Color
+rflo,260DBB,Adhesive (Flower),Adhesive,E7AD59
+rflo,260DBA,Adhesive (Leaf),Adhesive,E7AD59
+rflo,260DB9,Adhesive (Root),Adhesive,E7AD59
+rflo,260DB8,Adhesive (Sap),Adhesive,E7AD59
+rflo,260DB7,Adhesive (Seed),Adhesive,E7AD59
+rflo,260DB6,Adhesive (Stalk),Adhesive,E7AD59
+rflo,260DB5,Amino Acids (Flower),AminoAcids,69DFCC
+rflo,260DB4,Amino Acids (Leaf),AminoAcids,69DFCC
+rflo,260DB3,Amino Acids (Root),AminoAcids,69DFCC
+rflo,260DB2,Amino Acids (Sap),AminoAcids,69DFCC
+rflo,260DB1,Amino Acids (Seed),AminoAcids,69DFCC
+rflo,260DB0,Amino Acids (Stalk),AminoAcids,69DFCC
+rflo,260DAF,Analgesic (Flower),Analgesic,88BBFF
+rflo,260DAE,Analgesic (Leaf),Analgesic,88BBFF
+rflo,260DAD,Analgesic (Root),Analgesic,88BBFF
+rflo,260DAC,Analgesic (Sap),Analgesic,88BBFF
+rflo,260D78,Analgesic (Seed),Analgesic,88BBFF
+rflo,260D77,Analgesic (Stalk),Analgesic,88BBFF
+rflo,260DFB,Antimicrobial (Flower),Antimicrobial,75E695
+rflo,260DF9,Antimicrobial (Leaf),Antimicrobial,75E695
+rflo,260DFA,Antimicrobial (Root),Antimicrobial,75E695
+rflo,260DF7,Antimicrobial (Sap),Antimicrobial,75E695
+rflo,260DF8,Antimicrobial (Seed),Antimicrobial,75E695
+rflo,260DFC,Antimicrobial (Stalk),Antimicrobial,75E695
+rflo,260DDC,Aromatic (Flower),Aromatic,F29BCE
+rflo,260DDB,Aromatic (Leaf),Aromatic,F29BCE
+rflo,260DDA,Aromatic (Root),Aromatic,F29BCE
+rflo,260DD9,Aromatic (Sap),Aromatic,F29BCE
+rflo,260DD8,Aromatic (Seed),Aromatic,F29BCE
+rflo,260D67,Biosuppressant (Flower),Biosuppressant,FF8B81
+rflo,260D66,Biosuppressant (Leaf),Biosuppressant,FF8B81
+rflo,260D65,Biosuppressant (Root),Biosuppressant,FF8B81
+rflo,260D64,Biosuppressant (Sap),Biosuppressant,FF8B81
+rflo,260D63,Biosuppressant (Seed),Biosuppressant,FF8B81
+rflo,260D62,Biosuppressant (Stalk),Biosuppressant,FF8B81
+rflo,260DD7,Cosmetic (Flower),Cosmetic,F8B0AB
+rflo,260DD6,Cosmetic (Leaf),Cosmetic,F8B0AB
+rflo,260DD5,Cosmetic (Root),Cosmetic,F8B0AB
+rflo,260DD4,Cosmetic (Sap),Cosmetic,F8B0AB
+rflo,260DD3,Cosmetic (Seed),Cosmetic,F8B0AB
+rflo,260DD2,Cosmetic (Stalk),Cosmetic,F8B0AB
+rflo,260DEE,Fiber (Leaf),Fiber,E1D198
+rflo,260DF0,Fiber (Root),Fiber,E1D198
+rflo,260DEF,Fiber (Stalk),Fiber,E1D198
+rflo,260D76,Hallucinogen (Flower),Hallucinogen,C990FF
+rflo,260D75,Hallucinogen (Leaf),Hallucinogen,C990FF
+rflo,260D74,Hallucinogen (Root),Hallucinogen,C990FF
+rflo,260D73,Hallucinogen (Sap),Hallucinogen,C990FF
+rflo,260D72,Hallucinogen (Seed),Hallucinogen,C990FF
+rflo,260D71,Hallucinogen (Stalk),Hallucinogen,C990FF
+rflo,260D61,Hypercatalyst (Flower),Hypercatalyst,FBE462
+rflo,260D60,Hypercatalyst (Leaf),Hypercatalyst,FBE462
+rflo,260D5F,Hypercatalyst (Root),Hypercatalyst,FBE462
+rflo,260D30,Hypercatalyst (Sap),Hypercatalyst,FBE462
+rflo,260D25,Hypercatalyst (Seed),Hypercatalyst,FBE462
+rflo,260D0C,Hypercatalyst (Stalk),Hypercatalyst,FBE462
+rflo,260D0B,Lubricant (Flower),Lubricant,DEBA70
+rflo,260D0A,Lubricant (Leaf),Lubricant,DEBA70
+rflo,260CE2,Lubricant (Root),Lubricant,DEBA70
+rflo,260CB6,Lubricant (Sap),Lubricant,DEBA70
+rflo,260C79,Lubricant (Seed),Lubricant,DEBA70
+rflo,260C74,Lubricant (Stalk),Lubricant,DEBA70
+rflo,260DD1,Membrane (Flower),Membrane,78D7C0
+rflo,260DD0,Membrane (Leaf),Membrane,78D7C0
+rflo,260DCF,Membrane (Root),Membrane,78D7C0
+rflo,260DCE,Membrane (Stalk),Membrane,78D7C0
+rflo,260DEC,Metabolic Agent (Flower),MetabolicAgent,FB9077
+rflo,260DEB,Metabolic Agent (Leaf),MetabolicAgent,FB9077
+rflo,260DEA,Metabolic Agent (Root),MetabolicAgent,FB9077
+rflo,260DE9,Metabolic Agent (Sap),MetabolicAgent,FB9077
+rflo,260DE8,Metabolic Agent (Seed),MetabolicAgent,FB9077
+rflo,260DED,Metabolic Agent (Stalk),MetabolicAgent,FB9077
+rflo,260DF6,Nutrient (Flower),Nutrient,95DC72
+rflo,260DF5,Nutrient (Leaf),Nutrient,95DC72
+rflo,260DF4,Nutrient (Root),Nutrient,95DC72
+rflo,260DF3,Nutrient (Sap),Nutrient,95DC72
+rflo,260DF2,Nutrient (Seed),Nutrient,95DC72
+rflo,260DF1,Nutrient (Stalk),Nutrient,95DC72
+rflo,260DE7,Ornamental (Flower),Ornamental,F1B6ED
+rflo,260DE6,Ornamental (Leaf),Ornamental,F1B6ED
+rflo,260DE5,Ornamental (Root),Ornamental,F1B6ED
+rflo,260DE4,Ornamental (Sap),Ornamental,F1B6ED
+rflo,260DE3,Ornamental (Seed),Ornamental,F1B6ED
+rflo,260DE2,Ornamental (Stalk),Ornamental,F1B6ED
+rflo,260DCD,Pigment (Flower),Pigment,EC8CB0
+rflo,260DCC,Pigment (Leaf),Pigment,EC8CB0
+rflo,260DCB,Pigment (Root),Pigment,EC8CB0
+rflo,260DCA,Pigment (Sap),Pigment,EC8CB0
+rflo,260DC9,Pigment (Seed),Pigment,EC8CB0
+rflo,260DC8,Pigment (Stalk),Pigment,EC8CB0
+rflo,260C3B,Polymer (Flower),Polymer,9ECAF6
+rflo,260C38,Polymer (Leaf),Polymer,9ECAF6
+rflo,260C36,Polymer (Root),Polymer,9ECAF6
+rflo,260C2D,Polymer (Sap),Polymer,9ECAF6
+rflo,260C1C,Polymer (Seed),Polymer,9ECAF6
+rflo,260BFF,Polymer (Stalk),Polymer,9ECAF6
+rflo,260DC7,Sealant (Flower),Sealant,F0C98A
+rflo,260DC6,Sealant (Leaf),Sealant,F0C98A
+rflo,260DC5,Sealant (Root),Sealant,F0C98A
+rflo,260DC4,Sealant (Sap),Sealant,F0C98A
+rflo,260DC3,Sealant (Seed),Sealant,F0C98A
+rflo,260DC2,Sealant (Stalk),Sealant,F0C98A
+rflo,260D70,Sedative (Flower),Sedative,98A1F7
+rflo,260D6F,Sedative (Leaf),Sedative,98A1F7
+rflo,260D6E,Sedative (Root),Sedative,98A1F7
+rflo,260D6D,Sedative (Sap),Sedative,98A1F7
+rflo,260D6C,Sedative (Seed),Sedative,98A1F7
+rflo,260D6B,Sedative (Stalk),Sedative,98A1F7
+rflo,260BF7,Solvent (Flower),Solvent,6BE2E1
+rflo,260BF6,Solvent (Leaf),Solvent,6BE2E1
+rflo,260BF5,Solvent (Root),Solvent,6BE2E1
+rflo,260BF4,Solvent (Sap),Solvent,6BE2E1
+rflo,260BF3,Solvent (Seed),Solvent,6BE2E1
+rflo,260BF2,Solvent (Stalk),Solvent,6BE2E1
+rflo,260DC1,Spice (Flower),Spice,FB8457
+rflo,260DC0,Spice (Leaf),Spice,FB8457
+rflo,260DBF,Spice (Root),Spice,FB8457
+rflo,260DBE,Spice (Sap),Spice,FB8457
+rflo,260DBD,Spice (Seed),Spice,FB8457
+rflo,260DBC,Spice (Stalk),Spice,FB8457
+rflo,260C66,Stimulant (Flower),Stimulant,FFB957
+rflo,260C62,Stimulant (Leaf),Stimulant,FFB957
+rflo,260C5C,Stimulant (Root),Stimulant,FFB957
+rflo,260C3F,Stimulant (Sap),Stimulant,FFB957
+rflo,260C3E,Stimulant (Seed),Stimulant,FFB957
+rflo,260C3C,Stimulant (Stalk),Stimulant,FFB957
+rflo,260D68,Structural (Leaf),Structural,CCAD8E
+rflo,260D69,Structural (Root),Structural,CCAD8E
+rflo,260D6A,Structural (Stalk),Structural,CCAD8E
+rflo,260DE1,Toxin (Flower),Toxin,A5E844
+rflo,260DE0,Toxin (Leaf),Toxin,A5E844
+rflo,260DDF,Toxin (Root),Toxin,A5E844
+rflo,260DDE,Toxin (Sap),Toxin,A5E844
+rflo,260DDD,Toxin (Seed),Toxin,A5E844
+rgas,5570,Alkanes,Alkanes,FAB365
+rgas,5588,Argon,Gas,C5A3FF
+rgas,5585,Benzene,Benzene,F6C572
+rgas,557C,Chlorine,Halogen,B2DB6F
+rgas,5577,Fluorine,Halogen,E4ED88
+rgas,558E,Helium-3,Helium,92E8FF
+rgas,5587,Neon,Gas,FF7199
+rgas,5578,Tetrafluorides,Tetrafluorides,A1E9AB
+rgas,5DEE,Veryl,Gas,79DBBD
+rgas,57DD,Xenon,Gas,7FA4FF
+rliq,57DF,Caesium,LiquidMetal,F6CE88
+rliq,5586,Carboxylic Acids,Acid,B6E955
+rliq,557E,Chlorosilanes,Chlorosilanes,7BDBC6
+rliq,557A,Ionic Liquids,Ions,BF96FF
+rliq,27C4A1,Mercury,LiquidMetal,D4E4F5
+rliq,5DED,Tasine,Tasine,F591D0
+rliq,5591,Water,Water,58C4FF
+rman,246B6A,Adaptive Frame,AdaptiveFrame,A9CADF
+rman,202F5A,Aldumite Drilling Rig,AldumiteDrillingRig,90DDC0
+rman,246B7C,Austenitic Manifold,AusteniticManifold,BBCFE2
+rman,101273,Bulk Tranquilitea Breakfast,BulkTea,F0B55C
+rman,10FA05,Bulk Tranquilitea Chamomile,BulkTea,E5D897
+rman,B2EE4,Bulk Tranquilitea Classic,BulkTea,98D17C
+rman,97F0B,Bulk Tranquilitea Dynastic,BulkTea,D497AF
+rman,97F0D,Bulk Tranquilitea Earl Grey,BulkTea,9EAFD3
+rman,120D33,Bulk Tranquilitea Lemon,BulkTea,F5E060
+rman,101274,Bulk Tranquilitea Lotus,BulkTea,EAACD8
+rman,97F0C,Bulk Tranquilitea Sleepy,BulkTea,B1A4ED
+rman,F2C84,Bulk Tranquilitea Sunray,BulkTea,F5A46D
+rman,13BD9C,Chasmbass Oil,ChasmbassOil,F7B469
+rman,25B0FB,Coffee Bag,CoffeeBag,CC986C
+rman,246B64,Comm Relay,CommRelay,72D6ED
+rman,246B7B,Control Rod,ControlRod,E4C473
+rman,246B7A,Deformable Nozzle,DeformableNozzle,EFA469
+rman,20A02F,Drilling Rig,DrillingRig,DDB471
+rman,246B63,Electron Pump,ElectronPump,75BDFF
+rman,246B78,Gravitic Laminate,GraviticLaminate,BCACF1
+rman,246B62,Gravity Inducer,GravityInducer,A798FF
+rman,246B61,Helical Equalizer,HelicalEqualizer,88D3BB
+rman,203EB4,Indicite Wafer,IndiciteWafer,76F1E3
+rman,246B77,Isocentered Magnet,IsocenteredMagnet,E8928E
+rman,246B76,Isotopic Coolant,IsotopicCoolant,88E2FF
+rman,246B70,Mag Pressure Tank,MagPressureTank,F0BB70
+rman,246B5F,Microsecond Regulator,MicrosecondRegulator,84D7C6
+rman,246B75,Molecular Sieve,MolecularSieve,8BC7ED
+rman,246B74,Monopropellant,Monopropellant,FF905B
+rman,246B5E,Neutral Capacitor,NeutralCapacitor,8FD3DA
+rman,246B79,Nuclear Fuel Rod,NuclearFuelRod,CEEA59
+rman,246B73,Paramagnon Conductor,ParamagnonConductor,F0A574
+rman,246B5D,Plasma Igniter,PlasmaIgniter,FB7952
+rman,246B72,Polytextile,Polytextile,BCA8F6
+rman,246B71,Positron Battery,PositronBattery,94E7A3
+rman,246B5C,Power Circuit,PowerCircuit,F6D368
+rman,246B5B,Quasi-neutralizer,QuasiNeutralizer,8FC1FF
+rman,246B6F,Reactive Gauge,ReactiveGauge,EBAD68
+rman,246B6E,Regenerative Illuminator,RegenerativeIlluminator,FFF2A6
+rman,203EB2,Rothicite Magnet,RothiciteMagnet,F49BDA
+rman,246B6D,Semimetal Wafer,SemimetalWafer,B7CBE2
+rman,246B6C,Sterile Nanotubes,SterileNanotubes,A5D8D3
+rman,246B6B,Stimulated Shielding,StimulatedShielding,6EBBFE
+rman,246B5A,Stochastic Emitter,StochasticEmitter,BB9BE6
+rman,202782,Substrate Molecule Sieve,SubstrateMoleculeSieve,81DAC8
+rman,246B69,Supercooled Magnet,SupercooledMagnet,82DDF9
+rman,203EAF,Tasine Superconductor,TasineSuperconductor,F591D0
+rman,246B68,Tau Grade Rheostat,TauGradeRheostat,E0AF6C
+rman,246B60,Thread-Logic Circuit,ThreadLogicCircuit,83D59F
+rman,28E7AB,Tranquilitea Breakfast Pack,TeaPack,F0B55C
+rman,188248,Tranquilitea Chamomile Pack,TeaPack,E5D897
+rman,28E7AC,Tranquilitea Classic Pack,TeaPack,98D17C
+rman,1557FD,Tranquilitea Dynastic Pack,TeaPack,D497AF
+rman,1557F5,Tranquilitea Earl Grey Pack,TeaPack,9EAFD3
+rman,1346D9,Tranquilitea Lemon Pack,TeaPack,F5E060
+rman,110F93,Tranquilitea Lotus Pack,TeaPack,EAACD8
+rman,94733,Tranquilitea Sleepy Pack,TeaPack,B1A4ED
+rman,94732,Tranquilitea Sunray Pack,TeaPack,F5A46D
+rman,246B67,Vac Grade Explosive,VacGradeExplosive,FF776A
+rman,203EBD,Veryl Explosive,VerylExplosive,79DBBD
+rman,203EB0,Veryl-Treated Manifold,VerylTreatedManifold,79DBBD
+rman,203EB3,Vytinium Fuel Rod,VytiniumFuelRod,FAAC55
+rman,246B65,Zero Wire,ZeroWire,F9A368
+rman,246B66,Zero-G Gimbal,ZeroGGimbal,AC9BFA
+rorg,55B1,Adhesive,Adhesive,E7AD59
+rorg,261295,Adhesive (Bone),Adhesive,E7AD59
+rorg,261294,Adhesive (Carapace),Adhesive,E7AD59
+rorg,261293,Adhesive (Gland),Adhesive,E7AD59
+rorg,261292,Adhesive (Hide),Adhesive,E7AD59
+rorg,261291,Adhesive (Tissue),Adhesive,E7AD59
+rorg,261290,Adhesive (Vital Fluids),Adhesive,E7AD59
+rorg,55CD,Amino Acids,AminoAcids,69DFCC
+rorg,26128F,Amino Acids (Bone),AminoAcids,69DFCC
+rorg,26128E,Amino Acids (Carapace),AminoAcids,69DFCC
+rorg,26128C,Amino Acids (Gland),AminoAcids,69DFCC
+rorg,26128B,Amino Acids (Hide),AminoAcids,69DFCC
+rorg,26128A,Amino Acids (Tissue),AminoAcids,69DFCC
+rorg,26128D,Amino Acids (Vital Fluids),AminoAcids,69DFCC
+rorg,55A9,Analgesic,Analgesic,88BBFF
+rorg,261289,Analgesic (Bone),Analgesic,88BBFF
+rorg,261288,Analgesic (Carapace),Analgesic,88BBFF
+rorg,261286,Analgesic (Gland),Analgesic,88BBFF
+rorg,261285,Analgesic (Hide),Analgesic,88BBFF
+rorg,261284,Analgesic (Tissue),Analgesic,88BBFF
+rorg,261287,Analgesic (Vital Fluids),Analgesic,88BBFF
+rorg,55AB,Antimicrobial,Antimicrobial,75E695
+rorg,2612C8,Antimicrobial (Bone),Antimicrobial,75E695
+rorg,2612C7,Antimicrobial (Carapace),Antimicrobial,75E695
+rorg,2612C9,Antimicrobial (Gland),Antimicrobial,75E695
+rorg,24F5C0,Antimicrobial (Hide),Antimicrobial,75E695
+rorg,24F5BF,Antimicrobial (Tissue),Antimicrobial,75E695
+rorg,24F5C1,Antimicrobial (Vital Fluids),Antimicrobial,75E695
+rorg,55B8,Aromatic,Aromatic,F29BCE
+rorg,2612B3,Aromatic (Bone),Aromatic,F29BCE
+rorg,2612AF,Aromatic (Carapace),Aromatic,F29BCE
+rorg,2612B2,Aromatic (Gland),Aromatic,F29BCE
+rorg,2612AE,Aromatic (Hide),Aromatic,F29BCE
+rorg,2612B1,Aromatic (Tissue),Aromatic,F29BCE
+rorg,2612B0,Aromatic (Vital Fluids),Aromatic,F29BCE
+rorg,55B2,Biosuppressant,Biosuppressant,FF8B81
+rorg,261274,Biosuppressant (Bone),Biosuppressant,FF8B81
+rorg,261273,Biosuppressant (Carapace),Biosuppressant,FF8B81
+rorg,261271,Biosuppressant (Gland),Biosuppressant,FF8B81
+rorg,261270,Biosuppressant (Hide),Biosuppressant,FF8B81
+rorg,26126E,Biosuppressant (Tissue),Biosuppressant,FF8B81
+rorg,261272,Biosuppressant (Vital Fluids),Biosuppressant,FF8B81
+rorg,55A8,Cosmetic,Cosmetic,F8B0AB
+rorg,2612AD,Cosmetic (Bone),Cosmetic,F8B0AB
+rorg,2612AC,Cosmetic (Carapace),Cosmetic,F8B0AB
+rorg,2612AA,Cosmetic (Gland),Cosmetic,F8B0AB
+rorg,2612A9,Cosmetic (Hide),Cosmetic,F8B0AB
+rorg,2612A8,Cosmetic (Tissue),Cosmetic,F8B0AB
+rorg,2612AB,Cosmetic (Vital Fluids),Cosmetic,F8B0AB
+rorg,55AF,Fiber,Fiber,E1D198
+rorg,2612C2,Fiber (Bone),Fiber,E1D198
+rorg,2612C3,Fiber (Carapace),Fiber,E1D198
+rorg,24F5C4,Fiber (Hide),Fiber,E1D198
+rorg,24F5C3,Fiber (Tissue),Fiber,E1D198
+rorg,559D,Gastronomic Delight,GastronomicDelight,FFC882
+rorg,29F405,Hallucinogen,Hallucinogen,C990FF
+rorg,261283,Hallucinogen (Bone),Hallucinogen,C990FF
+rorg,261282,Hallucinogen (Carapace),Hallucinogen,C990FF
+rorg,261280,Hallucinogen (Gland),Hallucinogen,C990FF
+rorg,26127F,Hallucinogen (Hide),Hallucinogen,C990FF
+rorg,26127E,Hallucinogen (Tissue),Hallucinogen,C990FF
+rorg,261281,Hallucinogen (Vital Fluids),Hallucinogen,C990FF
+rorg,55AA,High-Tensile Spidroin,HighTensileSpidroin,B8DAE7
+rorg,29F40D,Hypercatalyst,Hypercatalyst,FBE462
+rorg,26126F,Hypercatalyst (Bone),Hypercatalyst,FBE462
+rorg,26126D,Hypercatalyst (Carapace),Hypercatalyst,FBE462
+rorg,26126B,Hypercatalyst (Gland),Hypercatalyst,FBE462
+rorg,26126A,Hypercatalyst (Hide),Hypercatalyst,FBE462
+rorg,261269,Hypercatalyst (Tissue),Hypercatalyst,FBE462
+rorg,26126C,Hypercatalyst (Vital Fluids),Hypercatalyst,FBE462
+rorg,55B3,Immunostimulant,Immunostimulant,77D3F7
+rorg,55BA,Lubricant,Lubricant,DEBA70
+rorg,261267,Lubricant (Gland),Lubricant,DEBA70
+rorg,261266,Lubricant (Hide),Lubricant,DEBA70
+rorg,261265,Lubricant (Tissue),Lubricant,DEBA70
+rorg,261268,Lubricant (Vital Fluids),Lubricant,DEBA70
+rorg,559E,Luxury Textile,LuxuryTextile,E6A1DB
+rorg,55B0,Membrane,Membrane,78D7C0
+rorg,2612A7,Membrane (Carapace),Membrane,78D7C0
+rorg,2612A6,Membrane (Gland),Membrane,78D7C0
+rorg,2612A5,Membrane (Hide),Membrane,78D7C0
+rorg,2612A4,Membrane (Tissue),Membrane,78D7C0
+rorg,559B,Memory Substrate,MemorySubstrate,9EA9FF
+rorg,29F3FC,Metabolic Agent,MetabolicAgent,FB9077
+rorg,2612C1,Metabolic Agent (Bone),MetabolicAgent,FB9077
+rorg,2612C0,Metabolic Agent (Carapace),MetabolicAgent,FB9077
+rorg,2612BF,Metabolic Agent (Gland),MetabolicAgent,FB9077
+rorg,2612BE,Metabolic Agent (Hide),MetabolicAgent,FB9077
+rorg,29F3F8,Metabolic Agent (Tissue),MetabolicAgent,FB9077
+rorg,29F3F9,Metabolic Agent (Vital Fluids),MetabolicAgent,FB9077
+rorg,29F409,Neurologic,Neurologic,C59DFF
+rorg,777FD,Nutrient,Nutrient,95DC72
+rorg,2612C6,Nutrient (Bone),Nutrient,95DC72
+rorg,2612C4,Nutrient (Carapace),Nutrient,95DC72
+rorg,2612C5,Nutrient (Gland),Nutrient,95DC72
+rorg,29F3F6,Nutrient (Hide),Nutrient,95DC72
+rorg,24F5C2,Nutrient (Tissue),Nutrient,95DC72
+rorg,29F3F7,Nutrient (Vital Fluids),Nutrient,95DC72
+rorg,2612BD,Ornamental (Bone),Ornamental,F1B6ED
+rorg,2612BC,Ornamental (Carapace),Ornamental,F1B6ED
+rorg,2612B9,Ornamental (Gland),Ornamental,F1B6ED
+rorg,2612BA,Ornamental (Hide),Ornamental,F1B6ED
+rorg,2612B8,Ornamental (Tissue),Ornamental,F1B6ED
+rorg,2612BB,Ornamental (Vital Fluids),Ornamental,F1B6ED
+rorg,55A7,Ornamental Material,Ornamental,F1B6ED
+rorg,29F400,Pigment,Pigment,EC8CB0
+rorg,2612A3,Pigment (Bone),Pigment,EC8CB0
+rorg,2612A2,Pigment (Carapace),Pigment,EC8CB0
+rorg,2612A0,Pigment (Gland),Pigment,EC8CB0
+rorg,26129F,Pigment (Hide),Pigment,EC8CB0
+rorg,26129E,Pigment (Tissue),Pigment,EC8CB0
+rorg,2612A1,Pigment (Vital Fluids),Pigment,EC8CB0
+rorg,55A6,Polymer,Polymer,9ECAF6
+rorg,26125E,Polymer (Bone),Polymer,9ECAF6
+rorg,26125D,Polymer (Carapace),Polymer,9ECAF6
+rorg,26125B,Polymer (Gland),Polymer,9ECAF6
+rorg,26125A,Polymer (Hide),Polymer,9ECAF6
+rorg,261259,Polymer (Tissue),Polymer,9ECAF6
+rorg,26125C,Polymer (Vital Fluids),Polymer,9ECAF6
+rorg,122EB8,Quark-Degenerate Tissues,QuarkDegenerateTissues,FD9F8F
+rorg,55CC,Sealant,Sealant,F0C98A
+rorg,26129D,Sealant (Carapace),Sealant,F0C98A
+rorg,26129C,Sealant (Gland),Sealant,F0C98A
+rorg,2AB397,Sealant (Hide),Sealant,F0C98A
+rorg,2AB399,Sealant (Tissue),Sealant,F0C98A
+rorg,2AB398,Sealant (Vital Fluids),Sealant,F0C98A
+rorg,55AD,Sedative,Sedative,98A1F7
+rorg,26127D,Sedative (Bone),Sedative,98A1F7
+rorg,26127C,Sedative (Carapace),Sedative,98A1F7
+rorg,26127A,Sedative (Gland),Sedative,98A1F7
+rorg,261279,Sedative (Hide),Sedative,98A1F7
+rorg,261278,Sedative (Tissue),Sedative,98A1F7
+rorg,26127B,Sedative (Vital Fluids),Sedative,98A1F7
+rorg,55CE,Solvent,Solvent,6BE2E1
+rorg,261257,Solvent (Gland),Solvent,6BE2E1
+rorg,261256,Solvent (Tissue),Solvent,6BE2E1
+rorg,261258,Solvent (Vital Fluids),Solvent,6BE2E1
+rorg,55AC,Spice,Spice,FB8457
+rorg,26129B,Spice (Bone),Spice,FB8457
+rorg,26129A,Spice (Carapace),Spice,FB8457
+rorg,261298,Spice (Gland),Spice,FB8457
+rorg,261297,Spice (Hide),Spice,FB8457
+rorg,261296,Spice (Tissue),Spice,FB8457
+rorg,261299,Spice (Vital Fluids),Spice,FB8457
+rorg,55AE,Stimulant,Stimulant,FFB957
+rorg,261264,Stimulant (Bone),Stimulant,FFB957
+rorg,261263,Stimulant (Carapace),Stimulant,FFB957
+rorg,261260,Stimulant (Gland),Stimulant,FFB957
+rorg,261261,Stimulant (Hide),Stimulant,FFB957
+rorg,26125F,Stimulant (Tissue),Stimulant,FFB957
+rorg,261262,Stimulant (Vital Fluids),Stimulant,FFB957
+rorg,261277,Structural (Bone),Structural,CCAD8E
+rorg,261276,Structural (Carapace),Structural,CCAD8E
+rorg,261275,Structural (Hide),Structural,CCAD8E
+rorg,55B9,Structural Material,Structural,CCAD8E
+rorg,55CB,Toxin,Toxin,A5E844
+rorg,2612B7,Toxin (Bone),Toxin,A5E844
+rorg,2612B6,Toxin (Carapace),Toxin,A5E844
+rorg,2612B5,Toxin (Gland),Toxin,A5E844
+rorg,2612B4,Toxin (Hide),Toxin,A5E844
+rorg,24F5C5,Toxin (Tissue),Toxin,A5E844
+rorg,24F5C6,Toxin (Vital Fluids),Toxin,A5E844
+rsol,5DEC,Aldumite,Crystal,90DDC0
+rsol,557D,Aluminum,Ingot,D4E3EC
+rsol,557B,Antimony,Ingot,B3A6D6
+rsol,29D022,Aqueous Hematite,Crystal,DA6B54
+rsol,57D9,Beryllium,Ingot,B9DECE
+rsol,788D6,Caelumite,Crystal,82D7FF
+rsol,5575,Cobalt,Ingot,6596FF
+rsol,5576,Copper,Ingot,F1975F
+rsol,5569,Dysprosium,Ingot,D499C3
+rsol,57E1,Europium,Ingot,EF8085
+rsol,5579,Gold,Ingot,FFD34D
+rsol,4BA37,Indicite,Crystal,76F1E3
+rsol,558A,Iridium,Ingot,B7A9FF
+rsol,556E,Iron,Ingot,C78570
+rsol,5568,Lead,Ingot,9098B4
+rsol,557F,Lithium,Ingot,E6C5DA
+rsol,5580,Neodymium,Ingot,D48DE9
+rsol,5572,Nickel,Ingot,C6BE99
+rsol,5574,Palladium,Ingot,B0D4D5
+rsol,5573,Platinum,Ingot,FFF2CF
+rsol,558C,Plutonium,Ingot,D0E960
+rsol,28DF,Rothicite,Crystal,F49BDA
+rsol,556A,Silver,Ingot,E5F1FF
+rsol,556F,Tantalum,Ingot,889EC8
+rsol,556D,Titanium,Ingot,ACC3DD
+rsol,556B,Tungsten,Ingot,929FA5
+rsol,5589,Uranium,Ingot,9FE369
+rsol,558B,Vanadium,Ingot,9A8DED
+rsol,5DEF,Vytinium,Crystal,FAAC55
+rsol,5571,Ytterbium,Ingot,F3C19A
