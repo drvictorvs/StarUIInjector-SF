@@ -884,10 +884,11 @@ namespace SUII::SwfPatch
 			// At T, which every path to the tag's definition now goes through:
 			//     var finish = tagsToClass[kFinishKey];    // local 6 again
 			//     if (finish) {
-			// with the rows patched (the item keeps its tag; its rows show its own icon tag):
-			//         entry[kIconTagKey] = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
+			// with the rows patched (the item keeps its tag; its rows show its own icon tag, unless the
+			// plugin, given parsed, has put the copy in the tag's place itself):
+			//         entry[kIconTagKey] = finish(entry.uFormID, parsed.tag, tagsToClass, entry, parsed);
 			// else (the item's own tag takes its place, and is a sidebar group of its own):
-			//         finish = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
+			//         finish = finish(entry.uFormID, parsed.tag, tagsToClass, entry, parsed);
 			//         if (finish) parsed.tag = finish;
 			//     }
 			Block finish;
@@ -908,7 +909,8 @@ namespace SUII::SwfPatch
 			finish.opU(Op::kGetProperty, mnGetTag);  // ..., uFormID, tag
 			finish.op(Op::kGetLocal3);               // ..., tag, tagsToClass
 			finish.opU(Op::kGetLocal, 4);            // ..., tagsToClass, entry
-			finish.opU(Op::kCall, 4);                // ..., answer
+			finish.opU(Op::kGetLocal, 5);            // ..., entry, parsed
+			finish.opU(Op::kCall, 5);                // ..., answer
 			std::size_t noAnswer = 0;
 			if (iconRows) {
 				finish.opU(Op::kSetProperty, nameOf(dynamic, kIconTagKey));
@@ -933,7 +935,7 @@ namespace SUII::SwfPatch
 			edits.push_back({ T, 0, std::move(finish) });
 			std::vector<std::uint8_t> parser;
 			try {
-				parser = Rebuild(a_bytes, body, Splice(code, list, edits), std::max<std::uint32_t>(body.maxStack, 7) + 1, body.localCount);
+				parser = Rebuild(a_bytes, body, Splice(code, list, edits), std::max<std::uint32_t>(body.maxStack, 8) + 1, body.localCount);
 			} catch (const Bad& e) {
 				return fail(Outcome::kFailed, e.what());
 			}

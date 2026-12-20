@@ -32,6 +32,18 @@ namespace SUII
 		return movies;
 	}
 
+	std::optional<std::size_t> CategoryOf(std::uint32_t a_filterFlag)
+	{
+		// StarUI's parser: aid, then misc and resources, notes, throwables, weapons, then the rest.
+		for (const auto flag : { 256u, 1024u, 4096u, 512u, 128u, 2u, 4u, 8u, 16u, 32u, 64u }) {
+			if (a_filterFlag & flag) {
+				const auto it = std::ranges::find(kCategories, flag, &Category::flag);
+				return static_cast<std::size_t>(it - kCategories.begin());
+			}
+		}
+		return std::nullopt;
+	}
+
 	std::optional<std::vector<std::uint32_t>> ParsePalette(std::string_view a_text, std::string_view a_what)
 	{
 		std::vector<std::uint32_t> colors;
@@ -165,6 +177,13 @@ namespace SUII
 				}
 			} else if (key == "bhudlootlist") {
 				hudLootList = ParseBool(value, hudLootList);
+			} else if (key.starts_with("bkeepgroups")) {
+				const auto it = std::ranges::find_if(kCategories, [&](const Category& a_c) { return "bkeepgroups" + Lower(a_c.name) == key; });
+				if (it != kCategories.end()) {
+					keepGroups[static_cast<std::size_t>(it - kCategories.begin())] = ParseBool(value, true);
+				} else {
+					REX::WARN("{}: no such category", key);
+				}
 			} else if (key == "bpatchstaruiparser") {
 				patchStarUIParser = ParseBool(value, patchStarUIParser);
 			} else if (key == "spatchedmovies") {

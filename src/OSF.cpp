@@ -78,6 +78,13 @@ namespace SUII::OSF
 				}
 			}
 			ReadBool("hudLootList", s.hudLootList);
+			std::string ownGroups;
+			for (std::size_t i = 0; i < kCategories.size(); ++i) {
+				ReadBool(("keepGroups" + std::string(kCategories[i].name)).c_str(), s.keepGroups[i]);
+				if (!s.keepGroups[i]) {
+					ownGroups += (ownGroups.empty() ? "" : ", ") + std::string(kCategories[i].name);
+				}
+			}
 
 			// What the plugin sets up while the game starts.
 			bool iconSortingTags = s.iconSortingTags;
@@ -97,9 +104,9 @@ namespace SUII::OSF
 			}
 
 			REX::INFO("Settings from OSF Settings: probe log {} (up to {}), debug log {}, name icons {} (up to {}, {} px apart), color picker {} "
-					  "(key {:#04x}, {} colors), StarUI HUD's loot list {}{}",
+					  "(key {:#04x}, {} colors), StarUI HUD's loot list {}, own sidebar groups for icons of their own in {}{}",
 				s.probeLog, s.probeLimit, s.debugLog, s.nameIcons, s.maxNameIcons, s.nameIconSpacing, s.colorPicker, s.colorPickerKey,
-				s.colorPalette.size(), s.hudLootList,
+				s.colorPalette.size(), s.hudLootList, ownGroups.empty() ? "no category" : ownGroups,
 				g_starting ? std::format(", IconSortingTags' icons {}, parser patch {} ({} movies)", s.iconSortingTags, s.patchStarUIParser,
 								 s.patchedMovies.size()) :
 							 std::string());

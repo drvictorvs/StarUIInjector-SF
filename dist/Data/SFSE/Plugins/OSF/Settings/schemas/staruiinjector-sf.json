@@ -27,16 +27,95 @@
         "type": "bool",
         "label": "Color picker",
         "default": true,
-        "hint": "With the cursor over an item in the inventory, container or barter menu, the key shows the item's icon in the palette's colors. Click one to give the item that color (the middle one gives it back its usual color). The colors are saved in StarUIInjector/UserColors.ini."
+        "hint": "With the cursor over an item in the inventory, container or barter menu, the key shows the item's icon in its usual color and the palette's colors. Click one to give the item that color (the first one, with a circular arrow, gives it back its usual color). The colors are saved in StarUIInjector/UserColors.ini."
       },
       { "key": "colorPickerKey", "type": "key", "label": "Color picker key", "default": "F3" },
       {
         "key": "colorPalette",
         "type": "string",
         "label": "Colors",
-        "default": "DC2840, F08A3C, F2C438, F08890, 8CD860, B07CF0, 4C8DF0, 3EC6C0",
+        "default": "DC2840, F08A3C, F2C438, 8CD860, 3EC6C0, 4C8DF0, B07CF0, F08890, A0704A, C8B48C, 9AA650, FFFFFF, B4B8BC, 6E7378, 3C3E44",
         "maxLength": 512,
-        "hint": "RRGGBB colors separated by commas, filling the grid left to right and top to bottom around the middle cell (the item's usual color). Eight make a 3 by 3 grid; up to 24."
+        "hint": "RRGGBB colors separated by commas, filling a grid 4 cells wide left to right and top to bottom, after the first cell (the item's usual color). Fifteen make a 4 by 4 grid; up to 24."
+      }
+    ],
+    "Sidebar groups": [
+      {
+        "key": "keepGroupsWeapons",
+        "type": "bool",
+        "label": "Weapons",
+        "default": true,
+        "hint": "On: in Weapons, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsSpacesuits",
+        "type": "bool",
+        "label": "Spacesuits",
+        "default": true,
+        "hint": "On: in Spacesuits, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsPacks",
+        "type": "bool",
+        "label": "Packs",
+        "default": true,
+        "hint": "On: in Packs, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsHelmets",
+        "type": "bool",
+        "label": "Helmets",
+        "default": true,
+        "hint": "On: in Helmets, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsApparel",
+        "type": "bool",
+        "label": "Apparel",
+        "default": true,
+        "hint": "On: in Apparel, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsThrowables",
+        "type": "bool",
+        "label": "Throwables",
+        "default": true,
+        "hint": "On: in Throwables, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsAmmo",
+        "type": "bool",
+        "label": "Ammo",
+        "default": true,
+        "hint": "On: in Ammo, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsAid",
+        "type": "bool",
+        "label": "Aid",
+        "default": true,
+        "hint": "On: in Aid, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsNotes",
+        "type": "bool",
+        "label": "Notes",
+        "default": true,
+        "hint": "On: in Notes, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsResources",
+        "type": "bool",
+        "label": "Resources",
+        "default": true,
+        "hint": "On: in Resources, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
+      },
+      {
+        "key": "keepGroupsMisc",
+        "type": "bool",
+        "label": "Misc",
+        "default": true,
+        "hint": "On: in Misc, an item with an icon or color of its own (a variant, an [ItemIcons] line, a color you picked) stays in its tag's group in StarUI's sidebar, and only its row shows its own icon. Off: each such icon or color is a sidebar group of its own. Takes effect the next time a menu opens."
       }
     ],
     "StarUI HUD": [

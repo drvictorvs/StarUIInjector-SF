@@ -734,6 +734,23 @@ namespace SUII::Injector
 			return classes.back();
 		}
 
+		// Whether the entry's category keeps items with icons of their own in their tags' sidebar groups
+		// (Settings::keepGroups).
+		bool KeepsGroups(const Value& a_entry)
+		{
+			Value flag;
+			a_entry.GetMember("iFilterFlag", &flag);
+			return Settings::Get().KeepsGroups(UInt(flag).value_or(0));
+		}
+
+		// The rows' copy of the entry's tag goes (they show its tag's icon again).
+		void ClearIconTag(Value& a_entry)
+		{
+			if (Value own; a_entry.GetMember(SwfPatch::kIconTagKey, &own) && !own.IsUndefined()) {
+				a_entry.SetMember(SwfPatch::kIconTagKey, Value());
+			}
+		}
+
 		// The item's copy of a_base, in StarUI's table: with the variant's icon and color, then the color
 		// rule's color. nullptr when there's nothing to change, or for a tag the table doesn't define (or
 		// one that is already a copy).
@@ -926,8 +943,9 @@ namespace SUII::Injector
 			++a_counts.matched;
 			std::string wanted = info.tag;
 			if (const char* own = MakeVariant(a_root, a_table, wanted, variant, color)) {
-				if (!a_menu.iconRows) {
-					wanted = own;
+				if (!a_menu.iconRows || !KeepsGroups(a_entry)) {
+					wanted = own;  // the copy takes the tag's place: a sidebar group of its own
+					ClearIconTag(a_entry);
 				} else if (Value shown; !a_entry.GetMember(SwfPatch::kIconTagKey, &shown) || Text(shown) != own) {
 					// The item keeps its tag (the rule's, else StarUI's); its rows show its copy.
 					a_entry.SetMember(SwfPatch::kIconTagKey, Value(own));
@@ -1037,8 +1055,9 @@ namespace SUII::Injector
 			if (!id) {
 				return;
 			}
-			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
-			if (const auto* menu = MenuFor(a_params.movie, root); menu && IsHud(*menu) && !Settings::Get().hudLootList) {
+			auto*       root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			const auto* menu = MenuFor(a_params.movie, root);
+			if (menu && IsHud(*menu) && !Settings::Get().hudLootList) {
 				return;
 			}
 			auto&      entry = a_params.args[3];
@@ -1052,9 +1071,18 @@ namespace SUII::Injector
 			if (variant && variant->iconClasses.empty() && !variant->color && !color) {
 				variant = nullptr;
 			}
-			if (const char* own = MakeVariant(root, a_params.args[2], info.tag, variant, color)) {
-				*a_params.ret = Value(own);
+			const char* own = MakeVariant(root, a_params.args[2], info.tag, variant, color);
+			if (!own) {
+				return;
 			}
+			// With StarUI's rows patched the answer goes to the rows, and the item keeps its tag; in a
+			// category set to give such items groups of their own, the copy takes the tag's place
+			// (parsed, the fifth argument) and the rows show the tag's icon.
+			if (menu && menu->iconRows && !IsHud(*menu) && a_params.argCount >= 5 && a_params.args[4].IsObject() && !KeepsGroups(entry)) {
+				a_params.args[4].SetMember("tag", Value(own));
+				return;
+			}
+			*a_params.ret = Value(own);
 		}
 
 		class FinishFunction : public RE::Scaleform::GFx::FunctionHandler
@@ -1374,8 +1402,8 @@ namespace SUII::Injector
 		}
 
 		// ------------------------------------------------------------------ the color picker
-		// The color picker's key over an item: a small grid of the item's icon in the palette's colors
-		// (Settings::colorPalette, with the item's usual color in the middle), on top of the menu. A click
+		// The color picker's key over an item: a 4-column grid of the item's icon in the palette's colors
+		// (Settings::colorPalette, after the item's usual color in the first cell), on top of the menu. A click
 		// on a color gives the item that color (Rules::SetUserColor, which saves it to UserColors.ini) and
 		// retags its entries; a click anywhere else, or the key again, closes the grid. Everything is
 		// built with the menu's own display classes, from here: nothing is added to StarUI's movies.
@@ -1384,6 +1412,7 @@ namespace SUII::Injector
 		constexpr double kCellGap = 4.0;
 		constexpr double kPanelPadding = 6.0;
 		constexpr double kPickerIcon = 26.0;
+		constexpr std::size_t kPickerColumns = 4;
 
 		// Colors near StarUI's category sidebar.
 		constexpr std::uint32_t kPanelColor = 0x000306;
@@ -1636,9 +1665,7 @@ namespace SUII::Injector
 		// took the tag's place gives it back.
 		bool ResetTag(Value& a_entry, Value& a_table)
 		{
-			if (Value own; a_entry.GetMember(SwfPatch::kIconTagKey, &own) && !own.IsUndefined()) {
-				a_entry.SetMember(SwfPatch::kIconTagKey, Value());
-			}
+			ClearIconTag(a_entry);
 			Value parsed, tag;
 			if (!a_entry.GetMember("_starUIParsed", &parsed) || !parsed.IsObject() || !parsed.GetMember("tag", &tag)) {
 				return false;
@@ -1796,7 +1823,7 @@ namespace SUII::Injector
 			const auto& base = hovered->base;
 			const auto& palette = Settings::Get().colorPalette;
 			std::vector<std::optional<std::uint32_t>> cells(palette.begin(), palette.end());
-			cells.insert(cells.begin() + static_cast<std::ptrdiff_t>(cells.size() / 2), std::nullopt);  // the middle of a 3 x 3 grid
+			cells.insert(cells.begin(), std::nullopt);  // the first cell: with 15 colors, a 4 x 4 grid
 			const auto usual = UsualColor(id, base, hovered->entry, table);
 			const auto chosen = Rules::UserColor(id);
 
@@ -1810,7 +1837,7 @@ namespace SUII::Injector
 			Listen(a_root, blocker, "click", PickerAction::kDismiss);
 			picker.Invoke("addChild", nullptr, &blocker, 1);
 
-			const std::size_t columns = 3;
+			const std::size_t columns = std::min(kPickerColumns, cells.size());
 			const std::size_t rows = (cells.size() + columns - 1) / columns;
 			const double      width = kPanelPadding * 2 + columns * kCellSize + (columns - 1) * kCellGap;
 			const double      height = kPanelPadding * 2 + rows * kCellSize + (rows - 1) * kCellGap;

@@ -51,11 +51,12 @@ namespace SUII::SwfPatch
 	//
 	//     var finish = tagsToClass["__starUIInjectorFinish"];  // local 6 again
 	//     if (finish) {
-	//         entry._starUIInjectorIconTag = finish(entry.uFormID, parsed.tag, tagsToClass, entry);
+	//         entry._starUIInjectorIconTag = finish(entry.uFormID, parsed.tag, tagsToClass, entry, parsed);
 	//     }
 	//
 	// so the item keeps its tag (StarUI's sidebar groups and filters by it) and the plugin's answer,
-	// the item's own copy of the tag with its icon and color, goes to the item's rows: every
+	// the item's own copy of the tag with its icon and color, goes to the item's rows (or the plugin,
+	// for a category set to give such items sidebar groups of their own, puts it in parsed.tag itself): every
 	// `tagHolder.setTagIcon(entry._starUIParsed as ParsedItem)` in the movie (InvItemColed.updateCols
 	// in the menus, LootListEntry.updateCols in StarUI HUD's loot list) draws a ParsedItem made from
 	// entry._starUIInjectorIconTag instead, when there is one (kept in entry._starUIInjectorIcon, and
