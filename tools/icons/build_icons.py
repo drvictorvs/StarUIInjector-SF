@@ -145,7 +145,7 @@ def define_sprite(sprite_id, shape_id):
 
 
 # ------------------------------------------------------------------ ABC
-def build_abc(class_names):
+def build_abc(class_names, package=PACKAGE):
     strings, namespaces, multinames = [None], [None], [None]
 
     def s(x):
@@ -170,8 +170,8 @@ def build_abc(class_names):
     depth = len(chain)
     methods, bodies, instances, classes, scripts = 0, [], [], [], []
     for index, name in enumerate(class_names):
-        cls = qname(PACKAGE, name)
-        protected = ns(0x18, f"{PACKAGE}:{name}")
+        cls = qname(package, name)
+        protected = ns(0x18, f"{package}:{name}")
         iinit, cinit, sinit = methods, methods + 1, methods + 2
         methods += 3
         instances.append(u30(cls) + u30(base) + bytes([0x09]) + u30(protected) + u30(0) + u30(iinit) + u30(0))
@@ -220,8 +220,11 @@ def build_abc(class_names):
 
 
 # ------------------------------------------------------------------ SWF
-def build(path):
-    names = list(GLYPHS)
+def build(path, glyphs=None, package=PACKAGE):
+    """Writes the library: each entry of glyphs (name -> function returning a shapely shape in the
+    64 grid; GLYPHS by default) becomes the class <package>.<name>."""
+    glyphs = GLYPHS if glyphs is None else glyphs
+    names = list(glyphs)
     body = bytearray()
     w = BitWriter()
     rect(w, 0, 64 * TWIPS, 0, 64 * TWIPS)
@@ -231,14 +234,14 @@ def build(path):
     symbols = []
     next_id = 1
     for name in names:
-        geom = GLYPHS[name]().intersection(box(0, 0, 64, 64))
+        geom = glyphs[name]().intersection(box(0, 0, 64, 64))
         body += define_shape3(next_id, geom)
         body += define_sprite(next_id + 1, next_id)
-        symbols.append((next_id + 1, f"{PACKAGE}.{name}"))
+        symbols.append((next_id + 1, f"{package}.{name}"))
         next_id += 2
     listing = struct.pack("<H", len(symbols)) + b"".join(struct.pack("<H", i) + n.encode() + b"\0" for i, n in symbols)
     body += tag(56, listing)  # ExportAssets
-    body += tag(82, struct.pack("<I", 1) + PACKAGE.encode() + b"\0" + build_abc(names))  # DoABC, lazy
+    body += tag(82, struct.pack("<I", 1) + package.encode() + b"\0" + build_abc(names, package))  # DoABC, lazy
     body += tag(76, listing)  # SymbolClass
     body += tag(1, b"") + tag(0, b"")
     data = b"CWS" + bytes([10]) + struct.pack("<I", 8 + len(body)) + zlib.compress(bytes(body), 9)

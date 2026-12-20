@@ -86,7 +86,7 @@ jobs:
         run: |
           for file in Data/SFSE/Plugins/StarUIInjectorSF.dll Data/SFSE/Plugins/StarUIInjectorSF.pdb Data/SFSE/Plugins/StarUIInjectorSF.ini \
                       Data/SFSE/Plugins/StarUIInjector/RealFuel.ini Data/SFSE/Plugins/StarUIInjector/Apparel.ini \
-                      "Data/Interface/StarUIInjector/StarUIInjectorSF Icons.swf" Data/SFSE/Plugins/OSF/Settings/schemas/staruiinjector-sf.json; do
+                      "Data/Interface/StarUIInjector/StarUIInjectorSF Icons.swf" Data/Interface/StarUIInjector/SettledSystemsFood.swf Data/SFSE/Plugins/StarUIInjector/SettledSystemsFood.ini Data/SFSE/Plugins/OSF/Settings/schemas/staruiinjector-sf.json; do
             if [ ! -f "$file" ]; then
               echo "::error::$file is missing from the package"
               exit 1
