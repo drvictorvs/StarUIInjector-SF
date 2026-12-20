@@ -36,6 +36,8 @@ namespace SUII
 
 		// Give items their tags in StarUI HUD's loot list too (the list of a container you look at).
 		bool hudLootList{ true };
+		// Give the item under the crosshair its icon in StarUI HUD's tag label and item card too.
+		bool hudCrosshair{ true };
 
 		// Small icons after item names ([NameIcons] in the rule files), at most this many per item. The
 		// rule files' icons are characters of IconSortingTags' fonts (its fonts_*.gfx must be installed).

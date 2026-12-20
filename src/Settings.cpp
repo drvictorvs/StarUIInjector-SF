@@ -177,6 +177,8 @@ namespace SUII
 				}
 			} else if (key == "bhudlootlist") {
 				hudLootList = ParseBool(value, hudLootList);
+			} else if (key == "bhudcrosshair") {
+				hudCrosshair = ParseBool(value, hudCrosshair);
 			} else if (key.starts_with("bkeepgroups")) {
 				const auto it = std::ranges::find_if(kCategories, [&](const Category& a_c) { return "bkeepgroups" + Lower(a_c.name) == key; });
 				if (it != kCategories.end()) {

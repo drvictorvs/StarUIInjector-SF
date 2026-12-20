@@ -100,6 +100,12 @@ namespace SUII::Address
 			const Need needs[]{
 				{ GameID::AdvanceMenus.id(), "advance menus" },
 				{ GameID::HasQuestObjectAlias.id(), "ExtraDataList::HasQuestObjectAlias" },
+				{ GameID::ViewCaster.id(), "ViewCaster" },
+				{ GameID::ViewCaster_GetActivatePickRef.id(), "ViewCaster::GetActivatePickRef" },
+				{ GameID::ViewCaster_GetSecondPickRef.id(), "ViewCaster's second pick" },
+				{ GameID::GetSmartPointer.id(), "BSPointerHandleManagerInterface::GetSmartPointer" },
+				{ GameID::TESForm_DecRefCount.id(), "TESForm::DecRefCount" },
+				{ GameID::InvalidRefHandle.id(), "the invalid reference handle" },
 				{ RE::ID::PlayerCharacter::Singleton.id(), "PlayerCharacter singleton" },
 				{ RE::RTTI::BGSKeywordForm.id(), "BGSKeywordForm's type information" },
 				{ GameID::kAdvanceMenusA.function.id(), GameID::kAdvanceMenusA.name },

@@ -385,7 +385,10 @@ namespace SUII::SwfPatch
 			constexpr std::uint8_t kCallPropVoid = 0x4F, kFindPropStrict = 0x5D, kGetLex = 0x60, kSetProperty = 0x61, kGetLocal = 0x62;
 			constexpr std::uint8_t kSetLocal = 0x63, kGetGlobalScope = 0x64, kGetProperty = 0x66, kConvertB = 0x76, kCoerce = 0x80;
 			constexpr std::uint8_t kAsTypeLate = 0x87, kNot = 0x96, kGetLocal1 = 0xD1, kGetLocal3 = 0xD3;
+			constexpr std::uint8_t kCallProperty = 0x46, kHasNext2 = 0x32, kIncLocal = 0x92, kDecLocal = 0x94, kIncLocalI = 0xC2;
+			constexpr std::uint8_t kDecLocalI = 0xC3, kGetLocal0 = 0xD0, kSetLocal0 = 0xD4, kSetLocal3 = 0xD7;
 		}
+
 
 		struct Ins
 		{
@@ -450,6 +453,49 @@ namespace SUII::SwfPatch
 				list.push_back(std::move(i));
 			}
 			return list;
+		}
+
+		// The local an instruction reads (getlocal, getlocal_0..3) or sets (setlocal, setlocal_0..3), and
+		// whether it changes a local in any way.
+		std::optional<std::uint32_t> ReadsLocal(const Ins& a_i)
+		{
+			if (a_i.op == Op::kGetLocal) {
+				return a_i.a;
+			}
+			if (a_i.op >= Op::kGetLocal0 && a_i.op <= Op::kGetLocal3) {
+				return static_cast<std::uint32_t>(a_i.op - Op::kGetLocal0);
+			}
+			return std::nullopt;
+		}
+
+		std::optional<std::uint32_t> SetsLocal(const Ins& a_i)
+		{
+			if (a_i.op == Op::kSetLocal) {
+				return a_i.a;
+			}
+			if (a_i.op >= Op::kSetLocal0 && a_i.op <= Op::kSetLocal3) {
+				return static_cast<std::uint32_t>(a_i.op - Op::kSetLocal0);
+			}
+			return std::nullopt;
+		}
+
+		bool WritesLocal(const Ins& a_i, std::uint32_t a_local)
+		{
+			if (const auto set = SetsLocal(a_i)) {
+				return *set == a_local;
+			}
+			switch (a_i.op) {
+			case Op::kKill:
+			case Op::kIncLocal:
+			case Op::kDecLocal:
+			case Op::kIncLocalI:
+			case Op::kDecLocalI:
+				return a_i.a == a_local;
+			case Op::kHasNext2:
+				return a_i.a == a_local || a_i.b == a_local;
+			default:
+				return false;
+			}
 		}
 
 		// ------------------------------------------------------------------ splicing code
@@ -593,7 +639,8 @@ namespace SUII::SwfPatch
 		{
 			std::vector<std::uint8_t> abc;
 			std::string               note;
-			std::uint32_t             rows{ 0 };
+			std::uint32_t             rows{ 0 };   // row methods patched
+			std::uint32_t             items{ 0 };  // single-item icon calls patched
 		};
 
 		std::optional<Patched> PatchAbc(std::span<const std::uint8_t> a_bytes, Outcome& a_outcome, std::string& a_message)
@@ -723,7 +770,7 @@ namespace SUII::SwfPatch
 			}
 
 			// The new strings and multinames go at the end of their pools.
-			const char* const newStrings[]{ kAskKey, kFinishKey, kIconTagKey, kIconKey };
+			const char* const newStrings[]{ kAskKey, kFinishKey, kIconTagKey, kIconKey, kItemKey };
 			const auto        stringOf = [&](const char* a_key) {
                 return static_cast<std::uint32_t>(abc.strings.size() + (std::ranges::find(newStrings, a_key) - std::begin(newStrings)));
 			};
@@ -760,13 +807,32 @@ namespace SUII::SwfPatch
 			//     tagHolder.setTagIcon(p as ParsedItem)
 			// The item keeps its tag (_starUIParsed.tag), by which StarUI groups and filters its
 			// sidebar: only its icon changes.
+			//
+			// StarUI HUD's single item (the item under the crosshair): its tag label (TagLabel.setItemData)
+			// and item card (ModRollItemCard.eventApplyData) parse the game's item data by name, then
+			// draw the icon:
+			//     parsed = itemParser.parseItem(data);           // data: a local, or a local's property
+			//     ...
+			//     holder.setTagIcon(parsed);
+			// and are made to ask the plugin for the item's icon tag first:
+			//     var f = FormTags.tagsToClass[kItemKey];          // a new local
+			//     var p = parsed;
+			//     if (f) {
+			//         f = f(data, parsed, FormTags.tagsToClass);
+			//         if (f) { p = new ParsedItem(); p.tag = f; p.tagDef = FormTags.tagsToClass[f]; }
+			//     }
+			//     holder.setTagIcon(p);
+			// parsed keeps StarUI's tag, which StarUI HUD reads for other things ("junk" dims the label,
+			// "mine" guards against picking one up by accident): only the icon changes.
 			struct Row
 			{
 				std::size_t               body;
 				std::vector<std::uint8_t> bytes;
 			};
 			std::vector<Row> rows;
-			std::string      rowNames;
+			std::string      rowNames, itemNames;
+			std::uint32_t    rowCount = 0, itemCount = 0;
+			const auto       itemName = nameOf(dynamic, kItemKey);
 			for (std::size_t b = 0; b < abc.bodies.size(); ++b) {
 				const auto& rowBody = abc.bodies[b];
 				if (rowBody.method == *method || rowBody.exceptionCount != 0) {
@@ -838,19 +904,107 @@ namespace SUII::SwfPatch
 					}
 					edits.push_back({ rowList[k].offset, rowList[k + 2].offset - rowList[k].offset, std::move(r) });
 				}
+				const auto rowEdits = edits.size();
+
+				// The single item's sites.
+				const auto        x = rowBody.localCount + (rowEdits ? 1 : 0);  // a new local for f
+				std::vector<bool> taken(rowList.size(), false);
+				for (std::size_t k = 1; k + 2 < rowList.size(); ++k) {
+					const auto n = SetsLocal(rowList[k + 2]);
+					if (!named(rowList[k], Op::kCallProperty, "parseItem") || rowList[k].b != 1 ||
+						!named(rowList[k + 1], Op::kCoerce, "ParsedItem") || !n) {
+						continue;
+					}
+					// The data: a local, then plain properties of it.
+					auto d = k;
+					while (d > 0 && rowList[d - 1].op == Op::kGetProperty &&
+						   (abc.multinames[rowList[d - 1].a].kind == 0x07 || abc.multinames[rowList[d - 1].a].kind == 0x09)) {
+						--d;
+					}
+					if (d == 0 || !ReadsLocal(rowList[d - 1])) {
+						continue;
+					}
+					--d;
+					const auto base = *ReadsLocal(rowList[d]);
+					// The local must hold the same object wherever the data is read again.
+					if (base == *n || std::any_of(rowList.begin() + static_cast<std::ptrdiff_t>(d), rowList.end(),
+										  [&](const Ins& i) { return WritesLocal(i, base); })) {
+						continue;
+					}
+					const auto data = rowCode.subspan(rowList[d].offset, rowList[k].offset - rowList[d].offset);
+					for (auto m = k + 3; m + 1 < rowList.size(); ++m) {
+						if (WritesLocal(rowList[m], *n)) {
+							break;  // parsed is something else from here on
+						}
+						if (ReadsLocal(rowList[m]) != n || !named(rowList[m + 1], Op::kCallPropVoid, "setTagIcon") || rowList[m + 1].b != 1 ||
+							taken[m]) {
+							continue;
+						}
+						const auto parsedAt = rowCode.subspan(rowList[m].offset, rowList[m].length);  // getlocal n
+						Block      r;
+						r.opU(Op::kGetLex, mnFormTags);
+						r.opU(Op::kGetProperty, mnTagsToClass);
+						r.opU(Op::kGetProperty, itemName);  // f
+						r.op(Op::kDup);
+						r.opU(Op::kSetLocal, x);
+						r.op(Op::kConvertB);
+						const auto noFunction = r.opJ(Op::kIfFalse, To::kHere);
+						r.opU(Op::kGetLocal, x);
+						r.op(Op::kGetGlobalScope);
+						Append(r.code, data);      // f, global, data
+						Append(r.code, parsedAt);  // f, global, data, parsed
+						r.opU(Op::kGetLex, mnFormTags);
+						r.opU(Op::kGetProperty, mnTagsToClass);
+						r.opU(Op::kCall, 3);  // the icon tag
+						r.op(Op::kDup);
+						r.opU(Op::kSetLocal, x);
+						r.op(Op::kConvertB);
+						const auto noAnswer = r.opJ(Op::kIfFalse, To::kHere);
+						r.opU(Op::kFindPropStrict, mnFindParsed);
+						r.opUU(Op::kConstructProp, mnNewParsed, 0);  // p
+						r.op(Op::kDup);
+						r.opU(Op::kGetLocal, x);
+						r.opU(Op::kSetProperty, *mnSetTag);
+						r.op(Op::kDup);
+						r.opU(Op::kGetLex, mnFormTags);
+						r.opU(Op::kGetProperty, mnTagsToClass);
+						r.opU(Op::kGetLocal, x);
+						r.opU(Op::kGetProperty, mnDynamic);
+						r.opU(Op::kSetProperty, *mnSetTagDef);  // p
+						const auto done = r.opJ(Op::kJump, To::kHere);
+						r.land(noFunction);
+						r.land(noAnswer);
+						Append(r.code, parsedAt);  // parsed
+						r.land(done);
+						taken[m] = true;
+						edits.push_back({ rowList[m].offset, rowList[m].length, std::move(r) });
+					}
+				}
+				const auto itemEdits = edits.size() - rowEdits;
 				if (edits.empty()) {
 					continue;
 				}
+				std::ranges::sort(edits, {}, &Edit::at);
 				try {
 					const auto spliced = Splice(rowCode, rowList, edits);
-					rows.push_back({ b, Rebuild(a_bytes, rowBody, spliced, std::max<std::uint32_t>(rowBody.maxStack, 2) + 4, rowBody.localCount + 1) });
+					const auto stack = std::max<std::uint32_t>(rowBody.maxStack, 2) + (itemEdits ? 5 : 4);
+					const auto locals = rowBody.localCount + (rowEdits ? 1 : 0) + (itemEdits ? 1 : 0);
+					rows.push_back({ b, Rebuild(a_bytes, rowBody, spliced, stack, locals) });
 				} catch (const Bad&) {
 					continue;
 				}
-				const auto name = methodNames.find(rowBody.method);
-				rowNames += (rowNames.empty() ? "" : ", ") + (name != methodNames.end() ? name->second : "method " + std::to_string(rowBody.method));
+				const auto found = methodNames.find(rowBody.method);
+				const auto name = found != methodNames.end() ? found->second : "method " + std::to_string(rowBody.method);
+				if (rowEdits) {
+					rowNames += (rowNames.empty() ? "" : ", ") + name;
+					++rowCount;
+				}
+				if (itemEdits) {
+					itemNames += (itemNames.empty() ? "" : ", ") + name;
+					itemCount += static_cast<std::uint32_t>(itemEdits);
+				}
 			}
-			const bool iconRows = !rows.empty();
+			const bool iconRows = rowCount > 0;
 
 			// At P:
 			//     var ask = tagsToClass[kAskKey];          // local 6, StarUI's temporary
@@ -983,8 +1137,9 @@ namespace SUII::SwfPatch
 				"parseItemEntries: " + std::to_string(askSize) + " bytes inserted at offset " + std::to_string(P) + ", " +
 					std::to_string(finishSize) + " at " + std::to_string(T) +
 					(iconRows ? "; rows draw the items' own icons: " + rowNames :
-								"; no rows found, so items with icons of their own are sidebar groups of their own"),
-				static_cast<std::uint32_t>(rows.size()) };
+								"; no rows found, so items with icons of their own are sidebar groups of their own") +
+					(itemCount ? "; the single item asks for its icon: " + itemNames : ""),
+				rowCount, itemCount };
 		}
 
 		// ------------------------------------------------------------------ the SWF
@@ -1117,6 +1272,7 @@ namespace SUII::SwfPatch
 				result.swf = std::move(out);
 				result.message = patched->note;
 				result.iconRows = patched->rows > 0;
+				result.itemIcons = patched->items > 0;
 				return result;
 			}
 			result.outcome = outcome;

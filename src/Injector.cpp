@@ -1,5 +1,6 @@
 #include "Injector.h"
 
+#include "Crosshair.h"
 #include "MoviePatch.h"
 #include "OSF.h"
 #include "QuestItems.h"
@@ -95,6 +96,8 @@ namespace SUII::Injector
 			bool                 iconRows{ false };  // its movie's rows draw the items' own icon tags (MoviePatch::IconRows)
 			std::unordered_set<std::string> probed;  // lists already probed (with item entries), once per game session
 			std::unordered_set<std::string> missingTags;
+			bool                 itemLogged{ false };            // StarUI HUD's single item has asked the plugin
+			std::unordered_set<std::uint32_t> itemsLogged;  // FormIDs of single items already logged
 		};
 
 		// StarUI Inventory's three menus, and the HUD, for StarUI HUD's loot list (in its rollover
@@ -1097,8 +1100,100 @@ namespace SUII::Injector
 			return function;
 		}
 
+		// StarUI HUD's views of a single item, the tag label under the crosshair and the item card, call
+		// tagsToClass[kItemKey](data, parsed, tagsToClass) before they draw its icon (SwfPatch.h): data
+		// is the game's item data (a loot list entry for the card of a container's item, with its
+		// uFormID; the crosshair's, without one), parsed StarUI's ParsedItem from its name. The plugin
+		// answers with the icon tag the item's row would show in StarUI's lists: its own copy of its
+		// tag ([ItemIcons], [Variants], [Colors]), else its rule tag, else nothing (StarUI's icon).
+		// StarUI's ParsedItem keeps its tag, which StarUI HUD reads for other things ("junk", "mine").
+		constexpr auto kItemKey = SwfPatch::kItemKey;
+
+		void ItemAsks(const RE::Scaleform::GFx::FunctionHandler::Params& a_params)
+		{
+			if (!a_params.ret || a_params.argCount < 3 || !a_params.args || !a_params.args[0].IsObject()) {
+				return;
+			}
+			auto* root = a_params.movie ? a_params.movie->asMovieRoot.get() : nullptr;
+			auto* menu = MenuFor(a_params.movie, root);
+			if (!menu || !root || (IsHud(*menu) && !Settings::Get().hudCrosshair)) {
+				return;
+			}
+			if (!menu->itemLogged) {
+				menu->itemLogged = true;
+				REX::INFO("{}: StarUI HUD's item under the crosshair asks the plugin for its icon (patched StarUI HUD)", menu->name);
+			}
+			auto& data = a_params.args[0];
+			Value starTag, shown, fid;
+			if (a_params.args[1].IsObject()) {
+				a_params.args[1].GetMember("tag", &starTag);
+			}
+			data.GetMember("sName", &shown);
+			const auto current = Text(starTag);
+			const auto name = Text(shown);
+			std::optional<std::uint32_t> id;
+			const char*                  from = "its data";
+			if (data.GetMember("uFormID", &fid)) {
+				id = UInt(fid);
+			}
+			if (!id || !*id) {
+				id = Crosshair::ItemFormID(name);
+				from = "the crosshair";
+			}
+			if (!id || !*id) {
+				if (Settings::Get().debugLog && menu->itemsLogged.insert(0).second) {
+					REX::INFO("{}: \"{}\" under the crosshair: no item of that name there (StarUI's icon, \"{}\")", menu->name, name, current);
+				}
+				return;
+			}
+			const auto* rule = Rules::TagFor(*id);
+			const auto  base = rule ? *rule : current;
+			const char* answer = nullptr;
+			if (!base.empty() && base.find('~') == std::string::npos) {
+				const auto  info = EntryFor(*id, base, data);
+				const auto* variant = Rules::VariantFor(info);
+				auto        color = Rules::ColorFor(*id);
+				if (!color && variant && variant->damageColor) {
+					color = Rules::DamageColor(info.damage);
+				}
+				if (variant && variant->iconClasses.empty() && !variant->color && !color) {
+					variant = nullptr;
+				}
+				answer = MakeVariant(root, a_params.args[2], info.tag, variant, color);
+				if (Value def; !answer && rule && *rule != current && a_params.args[2].GetMember(rule->c_str(), &def) && def.IsObject()) {
+					answer = rule->c_str();  // the rules' strings live as long as the plugin
+				}
+			}
+			if (Settings::Get().debugLog && menu->itemsLogged.insert(*id).second) {
+				REX::INFO("{}: {:08X} ({}) \"{}\" (from {}): {}", menu->name, *id, Rules::Describe(*id), name, from,
+					answer ? std::format("icon \"{}\" (StarUI's tag \"{}\")", answer, current) : std::format("StarUI's icon, \"{}\"", current));
+			}
+			if (answer) {
+				*a_params.ret = Value(answer);
+			}
+		}
+
+		class ItemFunction : public RE::Scaleform::GFx::FunctionHandler
+		{
+		public:
+			void Call(const Params& a_params) override { ItemAsks(a_params); }
+		};
+
+		ItemFunction* ItemHandler()
+		{
+			static auto* function = new ItemFunction();  // never released, like ParserHandler's
+			return function;
+		}
+
 		void AnswerParser(Root* a_root, MenuState& a_menu, Value& a_table)
 		{
+			if (IsHud(a_menu)) {
+				Value item;
+				a_root->CreateFunction(&item, ItemHandler(), nullptr);
+				if (!a_table.SetMember(kItemKey, item)) {
+					REX::WARN("{}: could not put the plugin's function for the item under the crosshair in StarUI's tag table", a_menu.name);
+				}
+			}
 			Value function;
 			a_root->CreateFunction(&function, ParserHandler(), nullptr);
 			if (!a_table.SetMember(kParserKey, function)) {
@@ -1980,7 +2075,7 @@ namespace SUII::Injector
 		// ------------------------------------------------------------------ per menu
 		void UpdateMenu(RE::UI* a_ui, MenuState& a_menu, const RE::BSFixedString& a_name)
 		{
-			if (!a_ui->IsMenuOpen(a_name) || (IsHud(a_menu) && !Settings::Get().hudLootList)) {
+			if (!a_ui->IsMenuOpen(a_name) || (IsHud(a_menu) && !Settings::Get().hudLootList && !Settings::Get().hudCrosshair)) {
 				a_menu.movie = nullptr;
 				return;
 			}

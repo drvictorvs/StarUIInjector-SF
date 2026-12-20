@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "title": "StarUI Injector",
-  "description": "Item icons, colors and name icons from rule files, in StarUI Inventory's menus and StarUI HUD's loot list. The rules themselves are in Data/SFSE/Plugins/StarUIInjector.",
+  "description": "Item icons, colors and name icons from rule files, in StarUI Inventory's menus and StarUI HUD's loot list and item under the crosshair. The rules themselves are in Data/SFSE/Plugins/StarUIInjector.",
   "groups": {
     "Icons": [
       {
@@ -125,6 +125,13 @@
         "label": "StarUI HUD's loot list",
         "default": true,
         "hint": "Give items their tags, icons and colors in StarUI HUD's loot list too (the list of the container you look at). Needs the parser patch."
+      },
+      {
+        "key": "hudCrosshair",
+        "type": "bool",
+        "label": "StarUI HUD's item under the crosshair",
+        "default": true,
+        "hint": "Give the item under the crosshair its icon and color in StarUI HUD's tag label (its name above the prompt) and item card too, as its row would show it in StarUI's lists. Needs the parser patch."
       }
     ],
     "Logging": [
