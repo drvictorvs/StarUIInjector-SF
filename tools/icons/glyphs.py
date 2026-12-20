@@ -210,17 +210,6 @@ def glasses():
 
 
 
-BOOT_SVG_PATH = (
-    "M512,325.646c0-45.698-37.178-82.876-82.876-82.876h-27.106v64.415c0,10.191-8.262,18.453-18.453,18.453"
-    "c-10.191,0-18.453-8.262-18.453-18.453V242.77h-36.905v64.415c0,10.191-8.262,18.453-18.453,18.453"
-    "c-10.191,0-18.453-8.262-18.453-18.453c0-8.429,0-118.222,0-163.047h7.504c10.191,0,18.453-8.262,18.453-18.453V34.571"
-    "c0-10.191-8.262-18.453-18.453-18.453H18.453C8.262,16.118,0,24.38,0,34.571v91.115c0,10.191,8.262,18.453,18.453,18.453h7.504"
-    "v84.264l157.671,157.671h-52.191L25.957,280.592c0,10.946,0,187.661,0,196.838c0,10.191,8.262,18.453,18.453,18.453h449.14"
-    "c10.191,0,18.453-8.262,18.453-18.453C512,473.67,512,329.22,512,325.646z M36.905,107.233v-54.21h243.449v54.21"
-    "C272.228,107.233,54.963,107.233,36.905,107.233z M475.096,458.979h-0.001H62.862v-36c6.741,0,404.573,0,412.235,0V458.979z"
-)
-
-
 def svg_shape(path_d, size, margin=2.0, samples=24):
     """An SVG path (even-odd fill) as a silhouette in the 64 grid: fitted into [margin, 64 - margin], centered."""
     from svgpathtools import parse_path
@@ -240,10 +229,33 @@ def svg_shape(path_d, size, margin=2.0, samples=24):
     return affinity.translate(shape, 32 - (x0 + x1) / 2, 32 - (y0 + y1) / 2)
 
 
+def boot_ankle(toe_out=9.0):
+    """One ankle boot from the front, its toe turned out to the right: the tongue showing over the
+    padded collar, laces crossed down its front, the toe box reaching out with its cap, the sole."""
+    gap = 2.2
+    top, collar_y, ankle_y, sole_y = 14.0, 19.0, 43.0, 57.0
+    shaft = rbox(35, collar_y, 52, ankle_y + 3, 2.2)
+    tongue = rbox(39.5, top, 47.5, collar_y + 3, 2.5)
+    x1 = 52 + toe_out
+    foot = Polygon([(35, ankle_y - 2), (52, ankle_y - 2), (x1 - 5, ankle_y + 2.5), (x1 - 1, ankle_y + 6.5), (x1, ankle_y + 10),
+                    (x1, sole_y), (35, sole_y)]).buffer(1.4, quad_segs=R).buffer(-1.4)
+    collar = box(33, collar_y + 3, 55, collar_y + 3 + gap).difference(box(39.5, 0, 47.5, 64))
+    laces = unary_union([stroke([(39, y), (48, y + 4.5)], 1.6, "flat").union(stroke([(48, y), (39, y + 4.5)], 1.6, "flat")) for y in (25.5, 32)])
+    toecap = stroke([(52.5, sole_y), (54, 51.5), (x1 - 3, 47.5)], 1.8)
+    sole = rbox(34, sole_y + 1.6, x1 + 0.5, sole_y + 5, 1.2)
+    return unary_union([tongue, unary_union([shaft, foot]).difference(collar).difference(laces).difference(toecap), sole])
+
+
 def boots():
-    # SVG Repo's "boot boots" icon (512x512): its outline minus the cuff and sole bands, scaled into
-    # the 64 grid.
-    return svg_shape(BOOT_SVG_PATH, 512.0, margin=3)
+    """A pair of ankle boots from the front, like the other clothes, their toes turned out a little
+    so they read as boots at list size."""
+    right = affinity.translate(boot_ankle(), -1.0, 0)
+    pair = unary_union([right, affinity.scale(right, -1, 1, origin=(32, 32))])
+    x0, y0, x1, y1 = pair.bounds
+    k = 61.0 / max(x1 - x0, y1 - y0)
+    pair = affinity.scale(pair, k, k, origin=(0, 0))
+    x0, y0, x1, y1 = pair.bounds
+    return affinity.translate(pair, 32 - (x0 + x1) / 2, 32 - (y0 + y1) / 2)
 
 
 # ------------------------------------------------------------------ AI Settled Systems
