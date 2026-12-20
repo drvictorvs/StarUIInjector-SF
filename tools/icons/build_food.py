@@ -53,7 +53,7 @@ def main(data):
         tags.append(f"{tag} = {PACKAGE}.Item{form} | Tags.Soup, {COLOR}, {SORT[r['Group']]} ; {r['Name']}")
         links.append(f"Starfield.esm|{int(form, 16):X} = {tag} ; {r['Name']}")
     rules = os.path.join(data, "SFSE", "Plugins", "StarUIInjector", f"{PACKAGE}.ini")
-    with open(rules, "w", encoding="utf-8", newline="\r\n") as f:
+    with open(rules, "w", encoding="utf-8", newline="\n") as f:
         f.write("; The game's food and drinks (Starfield.esm's InventoryCategoryAidFood items), each with a\n")
         f.write(f"; pictogram of its own from the icon library {PACKAGE}.swf. By FormID, so for the game in any\n")
         f.write("; language. Each item has a tag of its own, so each food or drink carried is its own group in\n")
