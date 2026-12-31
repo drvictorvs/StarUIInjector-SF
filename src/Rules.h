@@ -136,7 +136,7 @@ namespace SUII::Rules
 
 	// [NameIcons]: "condition & condition = character(s), RRGGBB". The icons of every rule the entry
 	// meets, in order (an icon whose first character is already shown is skipped; at most a_max), with
-	// a_spacing pixels after each, as HTML for StarUI's name field; "" for none.
+	// a_spacing pixels after each picture in them, as HTML for StarUI's name field; "" for none.
 	std::string NameIcons(const Entry& a_entry, std::size_t a_max, std::uint32_t a_spacing);
 
 	std::size_t VariantCount();  // [Variants] rules and [ItemIcons] lines

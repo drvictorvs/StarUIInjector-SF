@@ -1238,13 +1238,52 @@ namespace SUII::Rules
 		return icon;  // no line below with a color: the tag's own
 	}
 
+	namespace
+	{
+		// The first character of a UTF-8 text.
+		std::string_view FirstChar(std::string_view a_text)
+		{
+			const auto lead = static_cast<unsigned char>(a_text.empty() ? '\0' : a_text[0]);
+			return a_text.substr(0, lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4);
+		}
+
+		// Whether a text starts with a picture of its own: a private use character (U+E000 to U+F8FF),
+		// but not IconSortingTags' small arrows and plus (U+F2C3 to U+F2C5), which go with the icon
+		// before them.
+		bool StartsPicture(std::string_view a_text)
+		{
+			const auto ch = FirstChar(a_text);
+			if (ch.size() != 3) {
+				return false;
+			}
+			const auto byte = [&](std::size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(ch[i])); };
+			const auto code = (byte(0) & 0x0F) << 12 | (byte(1) & 0x3F) << 6 | (byte(2) & 0x3F);
+			return code >= 0xE000 && code <= 0xF8FF && !(code >= 0xF2C3 && code <= 0xF2C5);
+		}
+
+		// An icon's characters with a space after each picture (letterSpacing on its last character), so
+		// two pictures stand as far apart as two icons, and O2 and its arrow stay together.
+		std::string Spaced(std::string_view a_text, std::uint32_t a_spacing)
+		{
+			std::string html;
+			while (!a_text.empty()) {
+				const auto ch = FirstChar(a_text);
+				a_text.remove_prefix(ch.size());
+				if (a_spacing && (a_text.empty() || StartsPicture(a_text))) {
+					html += std::format("<font letterSpacing='{}'>{}</font>", a_spacing, ch);
+				} else {
+					html += ch;
+				}
+			}
+			return html;
+		}
+	}
+
 	std::string NameIcons(const Entry& a_entry, std::size_t a_max, std::uint32_t a_spacing)
 	{
 		if (g_nameIconRules.empty() || a_max == 0) {
 			return {};
 		}
-		// The length of the UTF-8 sequence that starts with a byte.
-		const auto charLength = [](unsigned char a_lead) { return a_lead < 0x80 ? 1u : a_lead < 0xE0 ? 2u : a_lead < 0xF0 ? 3u : 4u; };
 		const auto&                     facts = FactsFor(a_entry.formID);
 		std::string                     html;
 		std::unordered_set<std::string> shown;  // each icon's first character: two effects of one kind show once
@@ -1253,18 +1292,12 @@ namespace SUII::Rules
 				break;
 			}
 			const auto& text = rule.character;
-			const auto  head = text.substr(0, std::min<std::size_t>(charLength(static_cast<unsigned char>(text[0])), text.size()));
+			const std::string head(FirstChar(text));
 			if (shown.contains(head) || !MeetsAll(rule.conditions, a_entry, facts)) {
 				continue;
 			}
 			shown.insert(head);
-			// Space after each icon (letterSpacing on its last character, so an icon made of two
-			// characters, such as O2 and an arrow, stays together).
-			std::size_t last = text.size();
-			do {
-				--last;
-			} while (last > 0 && (static_cast<unsigned char>(text[last]) & 0xC0) == 0x80);
-			std::string icon = a_spacing ? text.substr(0, last) + std::format("<font letterSpacing='{}'>{}</font>", a_spacing, text.substr(last)) : text;
+			const auto icon = Spaced(text, a_spacing);
 			html += rule.color ? std::format("<font color='#{:06X}'>{}</font>", *rule.color, icon) : icon;
 		}
 		return html;
