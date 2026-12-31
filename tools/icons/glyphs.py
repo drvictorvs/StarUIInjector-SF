@@ -505,6 +505,10 @@ def heart_plus():
     return heart.difference(plus)
 
 
+def health_plus():
+    return smooth(unary_union([box(24, 6, 40, 58), box(6, 24, 58, 40)]), 1.5)
+
+
 def kettlebell():
     handle = rbox(16, 4, 48, 30, 11).difference(rbox(23, 11, 41, 32, 6))
     bell = circ(32, 40, 19)
@@ -1301,6 +1305,7 @@ for _kind, _shape in WEAPONS.items():
         GLYPHS[_kind + _family] = (lambda s=_shape, b=_badge: with_badge(s(), b()))
 GLYPHS.update({
     "DrugHealth": heart_plus,
+    "HealthPlus": health_plus,
     "DrugCarry": kettlebell,
     "DrugRanged": crosshair,
     "DrugMelee": fist,
