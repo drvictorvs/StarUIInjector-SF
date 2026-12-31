@@ -132,6 +132,8 @@ namespace SUII
 			const auto value = Trim(std::string_view(line).substr(eq + 1));
 			if (key == "bhudicons") {
 				hudIcons = ParseBool(value, hudIcons);
+			} else if (key == "bfavoritesicons") {
+				favoritesIcons = ParseBool(value, favoritesIcons);
 			} else if (key == "benabled") {
 				enabled = ParseBool(value, enabled);
 			} else if (key == "bprobelog") {

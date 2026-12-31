@@ -23,7 +23,7 @@ target("StarUIInjectorSF", function()
     add_rules("commonlibsf.plugin", {
         name = "StarUIInjectorSF",
         author = "drvictorvs",
-        description = "Rule-based icons for StarUI Inventory and HUD activation prompts"
+        description = "Rule-based icons for StarUI Inventory, HUD activation prompts and the favorites menu"
     })
 
     add_packages("zlib")

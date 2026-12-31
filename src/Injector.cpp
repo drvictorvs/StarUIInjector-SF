@@ -2,6 +2,7 @@
 #include "Hud.h"
 
 #include "Crosshair.h"
+#include "Favorites.h"
 #include "MoviePatch.h"
 #include "OSF.h"
 #include "QuestItems.h"
@@ -2200,6 +2201,7 @@ namespace SUII::Injector
 			return;
 		}
 		Hud::Update(ui);
+		Favorites::Update(ui);
 		static const RE::BSFixedString names[]{ RE::BSFixedString("InventoryMenu"), RE::BSFixedString("ContainerMenu"),
 			RE::BSFixedString("BarterMenu"), RE::BSFixedString("HUDMenu") };
 		for (std::size_t i = 0; i < g_menus.size(); ++i) {

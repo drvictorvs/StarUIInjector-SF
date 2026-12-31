@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "title": "StarUI Injector",
-  "description": "Item icons, colors and name icons from rule files, in StarUI Inventory's menus and StarUI HUD's loot list and item under the crosshair. The rules themselves are in Data/SFSE/Plugins/StarUIInjector.",
+  "description": "Item icons, colors and name icons from rule files, in StarUI Inventory's menus, StarUI HUD's loot list and item under the crosshair, and the game's favorites menu. The rules themselves are in Data/SFSE/Plugins/StarUIInjector.",
   "groups": {
     "Icons": [
       {
@@ -19,6 +19,22 @@
         "label": "IconSortingTags' icons",
         "default": true,
         "hint": "Use IconSortingTags' icons where the rule files name them; off, the next icon each rule names (the plugin's own, or StarUI's). Takes effect the next time the game starts."
+      }
+    ],
+    "Other menus": [
+      {
+        "key": "favoritesIcons",
+        "type": "bool",
+        "label": "Favorites menu icons",
+        "default": true,
+        "hint": "Show the rule files' icons in the game's favorites menu too, in the menu's own colors. Weapons, powers and items without an icon in the rules keep the game's. Turning it on takes effect the next time the game starts."
+      },
+      {
+        "key": "hudIcons",
+        "type": "bool",
+        "label": "HUD prompt icons",
+        "default": true,
+        "hint": "Show an icon beside the name of what you look at (doors, seats, crafting stations, terminals, containers)."
       }
     ],
     "Color picker": [

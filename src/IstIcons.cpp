@@ -369,9 +369,15 @@ namespace SUII::IstIcons
 			} while (a_value);
 		}
 
-		// The DoABC for the icon classes: each a subclass of StarUI's M8r.Starfield.Gfx.IconBaseAdapt
-		// (as StarUI's own icons and the plugin's), in a script of its own, as Flash's compiler writes them.
-		std::vector<std::uint8_t> ClassesAbc(const std::vector<std::string>& a_classes, std::string_view a_package)
+		enum class Base
+		{
+			kStarUI,     // StarUI's M8r.Starfield.Gfx.IconBaseAdapt, as StarUI's own icons and the plugin's
+			kMovieClip,  // flash.display.MovieClip, which the game's favorites menu wants
+		};
+
+		// The DoABC for the icon classes (full names): each a subclass of a_base, in a script of its own,
+		// as Flash's compiler writes them.
+		std::vector<std::uint8_t> ClassesAbc(const std::vector<std::string>& a_classes, Base a_base)
 		{
 			std::vector<std::string>                          strings{ "" };
 			std::vector<std::pair<std::uint8_t, std::uint32_t>> namespaces{ { 0, 0 } };
@@ -406,11 +412,20 @@ namespace SUII::IstIcons
 			constexpr std::pair<std::string_view, std::string_view> kChain[]{
 				{ "", "Object" }, { "flash.events", "EventDispatcher" }, { "flash.display", "DisplayObject" },
 				{ "flash.display", "InteractiveObject" }, { "flash.display", "DisplayObjectContainer" }, { "flash.display", "Sprite" },
+			};
+			constexpr std::pair<std::string_view, std::string_view> kStarUI[]{
 				{ "M8r.Starfield.Gfx", "SpriteExtended" }, { "M8r.Starfield.Gfx", "IconBase" }, { "M8r.Starfield.Gfx", "IconBaseAdapt" }
 			};
 			std::vector<std::uint32_t> chain;
 			for (const auto& [package, name] : kChain) {
 				chain.push_back(qname(package, name));
+			}
+			if (a_base == Base::kStarUI) {
+				for (const auto& [package, name] : kStarUI) {
+					chain.push_back(qname(package, name));
+				}
+			} else {
+				chain.push_back(qname("flash.display", "MovieClip"));
 			}
 			const auto base = chain.back();
 			const auto depth = static_cast<std::uint32_t>(chain.size());
@@ -430,9 +445,12 @@ namespace SUII::IstIcons
                 U30(bodies, 0);  // traits
 			};
 			for (std::uint32_t index = 0; index < a_classes.size(); ++index) {
-				const auto& name = a_classes[index];
-				const auto  cls = qname(a_package, name);
-				const auto  protectedNs = ns(0x18, std::string(a_package) + ":" + name);
+				const std::string_view full = a_classes[index];
+				const auto             dot = full.rfind('.');
+				const auto             package = dot == std::string_view::npos ? std::string_view() : full.substr(0, dot);
+				const auto             name = dot == std::string_view::npos ? full : full.substr(dot + 1);
+				const auto             cls = qname(package, name);
+				const auto             protectedNs = ns(0x18, package.empty() ? std::string(name) : std::string(package) + ":" + std::string(name));
 				const auto  iinit = methods, cinit = methods + 1, sinit = methods + 2;
 				methods += 3;
 				U30(instances, cls);
@@ -507,6 +525,80 @@ namespace SUII::IstIcons
 			return out;
 		}
 
+		// The bytes of a SWF or GFX file after its 8-byte header, unpacked into a_unpacked when they are
+		// compressed; nothing, with a_error set, for a file that isn't one.
+		std::span<const std::uint8_t> Unpack(std::span<const std::uint8_t> a_file, std::vector<std::uint8_t>& a_unpacked, std::string& a_error)
+		{
+			if (a_file.size() < 8) {
+				a_error = "is too short";
+				return {};
+			}
+			const std::uint8_t kind = a_file[0];
+			if ((kind != 'C' && kind != 'F' && kind != 'G') || ((a_file[1] != 'W' || a_file[2] != 'S') && (a_file[1] != 'F' || a_file[2] != 'X'))) {
+				a_error = "is not a SWF or GFX file";
+				return {};
+			}
+			if (kind != 'C') {
+				return a_file.subspan(8);
+			}
+			const std::uint32_t length = U32(a_file, 4);  // CWS or CFX: zlib after the header
+			if (length < 8 || length > 256u * 1024 * 1024) {
+				a_error = "has a bad length in its header";
+				return {};
+			}
+			a_unpacked.resize(length - 8);
+			uLongf size = static_cast<uLongf>(a_unpacked.size());
+			if (uncompress(a_unpacked.data(), &size, a_file.data() + 8, static_cast<uLong>(a_file.size() - 8)) != Z_OK) {
+				a_error = "can't be unpacked";
+				return {};
+			}
+			a_unpacked.resize(size);
+			return a_unpacked;
+		}
+
+		// A SWF file (CWS) of a body; empty if it can't be packed.
+		std::vector<std::uint8_t> Pack(const std::vector<std::uint8_t>& a_body)
+		{
+			uLongf                    packedSize = compressBound(static_cast<uLong>(a_body.size()));
+			std::vector<std::uint8_t> packed(8 + packedSize);
+			if (compress2(packed.data() + 8, &packedSize, a_body.data(), static_cast<uLong>(a_body.size()), Z_BEST_COMPRESSION) != Z_OK) {
+				return {};
+			}
+			packed.resize(8 + packedSize);
+			packed[0] = 'C';
+			packed[1] = 'W';
+			packed[2] = 'S';
+			packed[3] = 10;
+			const auto total = static_cast<std::uint32_t>(8 + a_body.size());
+			for (int i = 0; i < 4; ++i) {
+				packed[4 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(total >> (8 * i));
+			}
+			return packed;
+		}
+
+		// ExportAssets, the classes and SymbolClass: the end of an icon library, for its sprites' ids and
+		// full class names.
+		void Classes(std::vector<std::uint8_t>& a_body, const std::vector<std::pair<std::uint16_t, std::string>>& a_symbols, Base a_base)
+		{
+			std::vector<std::uint8_t> listing;
+			std::vector<std::string>  names;
+			Put16(listing, static_cast<std::uint32_t>(a_symbols.size()));
+			for (const auto& [symbol, name] : a_symbols) {
+				Put16(listing, symbol);
+				listing.insert(listing.end(), name.begin(), name.end());
+				listing.push_back(0);
+				names.push_back(name);
+			}
+			Tag(a_body, 56, listing);                                 // ExportAssets
+			std::vector<std::uint8_t>  abc{ 0x01, 0x00, 0x00, 0x00 };  // DoABC: lazy initialization
+			constexpr std::string_view kName = "StarUIInjector";
+			abc.insert(abc.end(), kName.begin(), kName.end());
+			abc.push_back(0);
+			Append(abc, ClassesAbc(names, a_base));
+			Tag(a_body, 82, abc);
+			Tag(a_body, 76, listing);  // SymbolClass
+		}
+
 		std::string Hex(std::uint32_t a_code)
 		{
 			constexpr char kDigits[] = "0123456789ABCDEF";
@@ -522,33 +614,10 @@ namespace SUII::IstIcons
 	Library Generate(std::span<const std::uint8_t> a_fonts, const std::set<std::uint32_t>* a_only)
 	{
 		Library library;
-		if (a_fonts.size() < 8) {
-			library.error = "too short to be a font file";
+		std::vector<std::uint8_t> unpacked;
+		const auto                data = Unpack(a_fonts, unpacked, library.error);
+		if (data.empty()) {
 			return library;
-		}
-		std::vector<std::uint8_t>     unpacked;
-		std::span<const std::uint8_t> data;
-		const std::uint8_t            kind = a_fonts[0];
-		if ((kind != 'C' && kind != 'F' && kind != 'G') || ((a_fonts[1] != 'W' || a_fonts[2] != 'S') && (a_fonts[1] != 'F' || a_fonts[2] != 'X'))) {
-			library.error = "not a SWF or GFX file";
-			return library;
-		}
-		if (kind == 'C') {  // CWS or CFX: zlib after the 8-byte header
-			const std::uint32_t length = U32(a_fonts, 4);
-			if (length < 8 || length > 256u * 1024 * 1024) {
-				library.error = "a bad length in its header";
-				return library;
-			}
-			unpacked.resize(length - 8);
-			uLongf size = static_cast<uLongf>(unpacked.size());
-			if (uncompress(unpacked.data(), &size, a_fonts.data() + 8, static_cast<uLong>(a_fonts.size() - 8)) != Z_OK) {
-				library.error = "can't be unpacked";
-				return library;
-			}
-			unpacked.resize(size);
-			data = unpacked;
-		} else {
-			data = a_fonts.subspan(8);
 		}
 
 		const auto fonts = ReadFonts(data);
@@ -570,7 +639,6 @@ namespace SUII::IstIcons
 		Tag(body, 69, std::vector<std::uint8_t>{ 0x09, 0, 0, 0 });  // FileAttributes: ActionScript 3, use network
 		Tag(body, 9, std::vector<std::uint8_t>{ 0, 0, 0 });         // background
 
-		std::vector<std::string>                          classes;
 		std::vector<std::pair<std::uint16_t, std::string>> symbols;
 		std::uint32_t                                     id = 1;
 		for (const auto& glyph : chosen->glyphs) {
@@ -629,54 +697,94 @@ namespace SUII::IstIcons
 			Tag(sprite, 0, {});
 			Tag(body, 39, sprite);
 
-			auto name = "IST_" + Hex(glyph.code);
-			symbols.emplace_back(static_cast<std::uint16_t>(id + 1), "StarUIInjector." + name);
-			classes.push_back(std::move(name));
+			symbols.emplace_back(static_cast<std::uint16_t>(id + 1), "StarUIInjector.IST_" + Hex(glyph.code));
 			id += 2;
 		}
-		if (classes.empty()) {
+		if (symbols.empty()) {
 			library.error = a_only ? "has none of the icons the rule files name" : "none of its private-use characters has an outline";
 			return library;
 		}
 
-		std::vector<std::uint8_t> listing;
-		Put16(listing, static_cast<std::uint32_t>(symbols.size()));
-		for (const auto& [symbol, name] : symbols) {
-			Put16(listing, symbol);
-			listing.insert(listing.end(), name.begin(), name.end());
-			listing.push_back(0);
-		}
-		Tag(body, 56, listing);  // ExportAssets
-		{
-			std::vector<std::uint8_t> abc{ 0x01, 0x00, 0x00, 0x00 };  // DoABC: lazy initialization
-			constexpr std::string_view kName = "StarUIInjector";
-			abc.insert(abc.end(), kName.begin(), kName.end());
-			abc.push_back(0);
-			Append(abc, ClassesAbc(classes, "StarUIInjector"));
-			Tag(body, 82, abc);
-		}
-		Tag(body, 76, listing);  // SymbolClass
+		Classes(body, symbols, Base::kStarUI);
 		Tag(body, 1, {});
 		Tag(body, 0, {});
-
-		uLongf                    packedSize = compressBound(static_cast<uLong>(body.size()));
-		std::vector<std::uint8_t> packed(8 + packedSize);
-		if (compress2(packed.data() + 8, &packedSize, body.data(), static_cast<uLong>(body.size()), Z_BEST_COMPRESSION) != Z_OK) {
+		library.swf = Pack(body);
+		if (library.swf.empty()) {
 			library.error = "the library could not be packed";
 			return library;
 		}
-		packed.resize(8 + packedSize);
-		packed[0] = 'C';
-		packed[1] = 'W';
-		packed[2] = 'S';
-		packed[3] = 10;
-		const auto total = static_cast<std::uint32_t>(8 + body.size());
-		for (int i = 0; i < 4; ++i) {
-			packed[4 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(total >> (8 * i));
-		}
-		library.swf = std::move(packed);
-		library.icons = classes.size();
+		library.icons = symbols.size();
 		return library;
+	}
+
+	Copy MovieClips(std::span<const std::uint8_t> a_library)
+	{
+		Copy                      copy;
+		std::vector<std::uint8_t> unpacked;
+		const auto                data = Unpack(a_library, unpacked, copy.error);
+		if (data.empty()) {
+			return copy;
+		}
+		std::size_t pos = (5 + (data[0] >> 3) * 4 + 7) / 8 + 4;  // the frame size, rate and count
+		if (pos > data.size()) {
+			copy.error = "is cut short";
+			return copy;
+		}
+		std::vector<std::uint8_t>                          body(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(pos));
+		std::vector<std::pair<std::uint16_t, std::string>> symbols;
+		while (pos + 2 <= data.size()) {
+			const auto  start = pos;
+			const auto  codeLength = U16(data, pos);
+			const auto  code = codeLength >> 6;
+			std::size_t length = codeLength & 0x3F;
+			pos += 2;
+			if (length == 0x3F) {
+				if (pos + 4 > data.size()) {
+					break;
+				}
+				length = U32(data, pos);
+				pos += 4;
+			}
+			if (length > data.size() - pos) {
+				break;
+			}
+			const auto content = data.subspan(pos, length);
+			pos += length;
+			if (code == 0 || code == 1) {  // End, ShowFrame: written below
+				if (code == 0) {
+					break;
+				}
+			} else if (code == 76) {  // SymbolClass: ids and class names
+				if (content.size() < 2) {
+					continue;
+				}
+				std::size_t at = 2;
+				for (std::uint32_t left = U16(content, 0); left > 0 && at + 2 < content.size(); --left) {
+					const auto id = U16(content, at);
+					const auto end = std::ranges::find(content.subspan(at + 2), std::uint8_t{ 0 });
+					std::string name(content.subspan(at + 2).begin(), end);
+					at += 2 + name.size() + 1;
+					if (id != 0 && !name.empty()) {  // 0: the movie's own class
+						copy.classes.push_back(name);
+						symbols.emplace_back(id, std::move(name));
+					}
+				}
+			} else if (code != 56 && code != 72 && code != 82) {  // all but ExportAssets and the old classes
+				Append(body, data.subspan(start, pos - start));
+			}
+		}
+		if (symbols.empty()) {
+			copy.error = "has no icon classes";
+			return copy;
+		}
+		Classes(body, symbols, Base::kMovieClip);
+		Tag(body, 1, {});
+		Tag(body, 0, {});
+		copy.swf = Pack(body);
+		if (copy.swf.empty()) {
+			copy.error = "could not be packed";
+		}
+		return copy;
 	}
 
 #ifndef SUII_ISTICONS_TEST

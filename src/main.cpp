@@ -1,4 +1,5 @@
 #include "AddressCheck.h"
+#include "Favorites.h"
 #include "IstIcons.h"
 #include "MenuTick.h"
 #include "Hud.h"
@@ -26,6 +27,8 @@ namespace
 			SUII::IstIcons::Build();
 			// The load order and the forms exist from here on: work out each rule's FormID.
 			SUII::Rules::Load();
+			// Copies of the icon libraries that the favorites menu can show.
+			SUII::Favorites::Prepare();
 			SUII::OSF::StartupDone();
 			SUII::Hud::Initialize();
 			REX::INFO("Ready");

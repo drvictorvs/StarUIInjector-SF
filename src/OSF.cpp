@@ -77,6 +77,8 @@ namespace SUII::OSF
 					s.colorPalette = std::move(*colors);
 				}
 			}
+			ReadBool("hudIcons", s.hudIcons);
+			ReadBool("favoritesIcons", s.favoritesIcons);
 			ReadBool("hudLootList", s.hudLootList);
 			ReadBool("hudCrosshair", s.hudCrosshair);
 			std::string ownGroups;

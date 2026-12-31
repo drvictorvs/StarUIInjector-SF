@@ -21,6 +21,7 @@ namespace SUII
 	struct Settings
 	{
 		bool          hudIcons{ true };
+		bool          favoritesIcons{ true };  // the rules' icons in the game's favorites menu (Favorites.h)
 		bool          enabled{ true };
 		bool          probeLog{ true };   // log what StarUI shows for each item, the first time each menu opens
 		std::uint32_t probeLimit{ 400 };  // at most this many items per menu in that log

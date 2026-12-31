@@ -26,6 +26,17 @@ namespace SUII::IstIcons
 	// character in a_only (every one, if a_only is null). Pure: no files, no game.
 	Library Generate(std::span<const std::uint8_t> a_fonts, const std::set<std::uint32_t>* a_only = nullptr);
 
+	// An icon library's copy for the game's favorites menu, which only shows icons that are MovieClips:
+	// the same shapes and class names, on flash.display.MovieClip instead of StarUI's icon base class
+	// (which that menu doesn't have). Pure, like Generate.
+	struct Copy
+	{
+		std::vector<std::uint8_t> swf;
+		std::vector<std::string>  classes;  // full names
+		std::string               error;    // why there is no copy: "is ...", "has ...", after the file's name
+	};
+	Copy MovieClips(std::span<const std::uint8_t> a_library);
+
 	// Reads Data/Interface/fonts_en.gfx and writes the library to Data/Interface/StarUIInjector, with
 	// the icons the rule files name (StarUIInjector.IST_XXXX), if bIconSortingTags is on and the fonts
 	// have IconSortingTags' icons; the file is rewritten only when it changes. Call before Rules::Load,
