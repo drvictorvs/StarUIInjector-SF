@@ -34,6 +34,9 @@ namespace SUII::Rules
 	// data is loaded (kPostDataLoad).
 	void Load();
 
+	// HUD rules use the base record and a lower-case record signature.
+	std::string HudIcon(std::uint32_t a_id, std::string_view a_type, std::string_view a_editorID);
+
 	// The tag for a base form, or nullptr. EditorID matches are worked out once per form and kept.
 	const std::string* TagFor(std::uint32_t a_formID);
 

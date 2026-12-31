@@ -10,7 +10,7 @@ Requires [SFSE](https://www.nexusmods.com/starfield/mods/106), [Address Library 
 
 ## Rule files
 
-Every `.ini` file in `Data\SFSE\Plugins\StarUIInjector` is read when the game has loaded its data, in name order. A rule file has up to three sections:
+Every `.ini` file in `Data\SFSE\Plugins\StarUIInjector` is read when the game has loaded its data, in name order. A rule file has up to four sections. The inventory sections are shown below.
 
 ```ini
 [Tags]
@@ -38,6 +38,24 @@ The plugin's icon library (`Data\Interface\StarUIInjector\StarUIInjectorSF Icons
 
 The plugin comes with rule files for Real Fuel - Immersive Exploration, Claimable POIs, Summoning of Ship - Ship Remote Control, The Gang's All Here and Gergel Ebanex (with StarUI's icons), and `Apparel.ini`, which tags by EditorID Modular Outfit System's bottoms (`*MOS_*_bottom*`), tops (`*MOS_*_top*`) and boots (`*MOS_*_boots*`), hats (`*Clothes*_Hat*`), Chronomark watches (`*Chronomark*`) and glasses (`*Glasses_*`).
 
+## HUD activation icons
+
+The optional HUD feature adds a pictogram to the left of the name in a rollover prompt. It uses the same menu tick as the inventory integration. It reads the crosshair reference's base object and locates the activation widget in HUDMenu. It follows StarUI HUD's crosshair label, world label or loot list title, or the visible vanilla header. It does not replace a game SWF or change the action, key binding, or label. The HUD feature does not require the StarUI inventory tag table.
+
+Use the separate [HUD] section in any rule file. The bundled defaults are in [Hud.ini](dist/Data/SFSE/Plugins/StarUIInjector/Hud.ini). The Lodge mission board is reference 00137573 with base object 00137579.
+
+    [HUD]
+    Starfield.esm|137579 = Constellation
+    ACTI:*MissionBoard* = Missions
+    FURN:*WorkbenchChem* = Chem
+    FURN:*SleepingBag* = Bed
+
+An exact plugin and local base FormID wins. Later exact rules replace earlier ones. Otherwise the first matching record type and EditorID glob wins. Put custom patterns in a file such as 00-MyHud.ini so they run before the bundled catchalls. Supported types are ACTI, FURN, CONT, DOOR and TERM. A single wildcard matches even an empty EditorID. Remove a type's catchall to leave unmatched prompts alone.
+
+The value is the filename without extension of a standalone 64 by 64 SWF in Data\Interface\StarUIInjector\HUD. Use letters, digits, underscores and hyphens. Run **python tools/icons/build_hud.py** with Shapely installed to regenerate the bundled movies. The HUD loads them on demand and reuses them in the current text clip.
+
+For a smoke test, aim at the Lodge mission board, then a chair, a bed, and a crafting station. Look away and open and close inventory. Check that the icon changes with the label and disappears when the prompt closes. Test both text sizes. With debug logging on, look for HUD target IDs, header discovery and movie loads. A placement log line identifies the label, coordinates, dimensions and loader visibility. A replacement HUD with a different header layout can prevent discovery. Disable this feature independently with bHUDIcons.
+
 ## Icon libraries
 
 Every `.swf` file in `Data\Interface\StarUIInjector` is an icon library: when a menu opens, the plugin loads it into the application domain of StarUI's own icon library, where StarUI looks icon classes up by name. An icon is a class there that StarUI can build like its own: a sprite extending `M8r.Starfield.Gfx.IconBaseAdapt` (for StarUI's 64-unit grid) holding a white shape, which StarUI colors. `tools/icons` builds the plugin's library from shapely silhouettes (`python build_icons.py "<path>/StarUIInjectorSF Icons.swf"`); other mods can ship their own library with classes in a package of their own.
@@ -45,6 +63,8 @@ Every `.swf` file in `Data\Interface\StarUIInjector` is an icon library: when a 
 To find an item's plugin and FormID, open the menu with `bProbeLog = 1`: the log lists every item its lists show.
 
 ## Settings
+
+- **bHUDIcons** enables rollover icons by default. Set it to 0 to keep only the inventory integration.
 
 `Data\SFSE\Plugins\StarUIInjectorSF.ini`:
 
@@ -60,7 +80,7 @@ StarUI tags each entry of a list once, when the list gets its entries (`entry._s
 
 It then finds the menu's lists (the game's `BSScrollingContainer` with StarUI's hook object, `mod`) and follows the menu's item data: a menu gets its items through `Shared.AS3.Data.BSUIDataManager.Subscribe(name, handler)` (`PlayerInventoryData` in the inventory, `ContainerInventoryData` and the like in the container and barter menus), and on each update its handler hands the list the new entries, StarUI tags them and the list draws. The plugin subscribes a native function to the same data after the menu has; its function runs right after the menu's, in the same dispatch, before the frame is shown. It sets the rule tags on every item in the menu's data (`PlayerInventoryData.aItems` and the like) and has the list update itself through its public `UpdateContainerRect`, which rebuilds StarUI's subcategory sidebar and redraws the rows, so StarUI's own icons for those items never reach the screen.
 
-As a fallback (if the data can't be followed), for the menu's first fill (before the plugin is set up) and as a safety net, it also checks the entries a list shows (`entryCount`, `GetDataForEntry`; the list's entry arrays are protected, out of a native plugin's reach) when they change and every half second, and if it changes a tag, it has the list update itself through its public `UpdateContainerRect`. This all happens on the thread that advances the menus. In a menu without StarUI's tag table, the plugin does nothing.
+As a fallback (if the data can't be followed), for the menu's first fill (before the plugin is set up) and as a safety net, it also checks the entries a list shows (`entryCount`, `GetDataForEntry`; the list's entry arrays are protected, out of a native plugin's reach) when they change and every half second, and if it changes a tag, it has the list update itself through its public `UpdateContainerRect`. This all happens on the thread that advances the menus. The inventory integration skips menus without StarUI's tag table.
 
 ## Build
 

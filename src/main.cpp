@@ -1,5 +1,6 @@
 #include "AddressCheck.h"
 #include "MenuTick.h"
+#include "Hud.h"
 #include "Rules.h"
 #include "Settings.h"
 
@@ -15,6 +16,7 @@ namespace
 		if (a_msg->type == SFSE::MessagingInterface::kPostDataLoad) {
 			// The load order and the forms exist from here on: work out each rule's FormID.
 			SUII::Rules::Load();
+			SUII::Hud::Initialize();
 			REX::INFO("Ready");
 		}
 	}

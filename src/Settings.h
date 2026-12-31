@@ -5,6 +5,7 @@ namespace SUII
 {
 	struct Settings
 	{
+		bool          hudIcons{ true };
 		bool          enabled{ true };
 		bool          probeLog{ true };   // log what StarUI shows for each item, the first time each menu opens
 		std::uint32_t probeLimit{ 400 };  // at most this many items per menu in that log

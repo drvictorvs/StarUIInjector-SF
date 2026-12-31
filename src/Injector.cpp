@@ -1,4 +1,5 @@
 #include "Injector.h"
+#include "Hud.h"
 
 #include "Rules.h"
 #include "Settings.h"
@@ -1144,6 +1145,7 @@ namespace SUII::Injector
 		if (!ui) {
 			return;
 		}
+		Hud::Update(ui);
 		static const RE::BSFixedString names[]{ RE::BSFixedString("InventoryMenu"), RE::BSFixedString("ContainerMenu"),
 			RE::BSFixedString("BarterMenu") };
 		for (std::size_t i = 0; i < g_menus.size(); ++i) {
