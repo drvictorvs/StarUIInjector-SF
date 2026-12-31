@@ -21,6 +21,13 @@ namespace SUII::Rules
 			std::uint32_t index{ 0 };
 		};
 
+		struct HudPattern
+		{
+			std::string type, glob, icon;
+		};
+		std::vector<HudPattern> g_hudPatterns;
+		std::unordered_map<std::uint32_t, std::string> g_hudItems;
+
 		// A pattern rule: [EditorIDs] and [Names] give a tag, [Colors] and [NameColors] a color.
 		struct Pattern
 		{
@@ -694,7 +701,7 @@ namespace SUII::Rules
 		}
 
 		void AddItem(const std::string& a_key, const std::string& a_tag, const std::string& a_source,
-			std::unordered_set<std::string>& a_missingPlugins)
+			std::unordered_set<std::string>& a_missingPlugins, bool a_hud = false)
 		{
 			const auto bar = a_key.rfind('|');
 			if (bar == std::string::npos || a_tag.empty()) {
@@ -721,7 +728,7 @@ namespace SUII::Rules
 				return;
 			}
 			const char* editorID = form->GetFormEditorID();
-			g_items[id] = a_tag;
+			(a_hud ? g_hudItems : g_items)[id] = a_tag;
 			REX::INFO("{}: {}|{:X} = {:08X} (form type {}{}{}) -> \"{}\"", a_source, it->second.name, *local, id,
 				static_cast<std::uint32_t>(form->GetFormType()), editorID && *editorID ? ", " : "", editorID ? editorID : "", a_tag);
 		}
@@ -863,6 +870,8 @@ namespace SUII::Rules
 
 	void Load()
 	{
+		g_hudItems.clear();
+		g_hudPatterns.clear();
 		g_tags.clear();
 		g_items.clear();
 		g_patterns.clear();
@@ -970,7 +979,24 @@ namespace SUII::Rules
 		}
 		std::unordered_set<std::string> missingPlugins;
 		for (const auto& line : lines) {
-			if (line.section == "items") {
+			if (line.section == "hud") {
+				// Only a basename is permitted, never a relative path or URL.
+				if (line.value.empty() || line.value.size() > 80 || line.value.find_first_not_of(
+						"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) {
+					REX::WARN("{}: invalid HUD icon name {}", line.source, line.value);
+					continue;
+				}
+				if (line.key.contains('|')) {
+					AddItem(line.key, line.value, line.source, missingPlugins, true);
+					continue;
+				}
+				const auto parts = Split(line.key, ':');
+				if (parts.size() != 2 || parts[0].size() != 4 || parts[1].empty()) {
+					REX::WARN("{}: expected TYPE:EditorID pattern or Plugin.esm|FormID in [HUD]", line.source);
+					continue;
+				}
+				g_hudPatterns.push_back({ Lower(parts[0]), Lower(parts[1]), line.value });
+			} else if (line.section == "items") {
 				AddItem(line.key, line.value, line.source, missingPlugins);
 			} else if (line.section == "editorids" || line.section == "names") {
 				AddPattern(line.key, line.value, line.section == "names", false, line.source);
@@ -989,7 +1015,7 @@ namespace SUII::Rules
 				AddItemColor(line.key, line.value, line.note, line.source, missingPlugins);
 			} else if (line.section != "tags") {
 				REX::WARN("{}: \"{}\" is outside [Tags], [Items], [EditorIDs], [Names], [Colors], [NameColors], [ItemColors], [ItemIcons], "
-						  "[Variants], [NameIcons] and [DamageColors]",
+						  "[Variants], [NameIcons], [DamageColors] and [HUD]",
 					line.source, line.key);
 			}
 		}
@@ -1002,6 +1028,19 @@ namespace SUII::Rules
 		if (g_istSkipped) {
 			REX::INFO("{} rules with only IconSortingTags' icons left out (bIconSortingTags = 0)", g_istSkipped);
 		}
+	}
+
+	std::string HudIcon(std::uint32_t a_id, std::string_view a_type, std::string_view a_editorID)
+	{
+		if (const auto it = g_hudItems.find(a_id); it != g_hudItems.end()) {
+			return it->second;
+		}
+		for (const auto& pattern : g_hudPatterns) {
+			if (pattern.type == a_type && GlobMatch(pattern.glob, a_editorID)) {
+				return pattern.icon;
+			}
+		}
+		return {};
 	}
 
 	const std::string* TagFor(std::uint32_t a_formID)

@@ -1,4 +1,5 @@
 #include "Injector.h"
+#include "Hud.h"
 
 #include "Crosshair.h"
 #include "MoviePatch.h"
@@ -2198,6 +2199,7 @@ namespace SUII::Injector
 		if (!ui) {
 			return;
 		}
+		Hud::Update(ui);
 		static const RE::BSFixedString names[]{ RE::BSFixedString("InventoryMenu"), RE::BSFixedString("ContainerMenu"),
 			RE::BSFixedString("BarterMenu"), RE::BSFixedString("HUDMenu") };
 		for (std::size_t i = 0; i < g_menus.size(); ++i) {

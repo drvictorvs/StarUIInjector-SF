@@ -130,7 +130,9 @@ namespace SUII
 			}
 			const auto key = Lower(Trim(std::string_view(line).substr(0, eq)));
 			const auto value = Trim(std::string_view(line).substr(eq + 1));
-			if (key == "benabled") {
+			if (key == "bhudicons") {
+				hudIcons = ParseBool(value, hudIcons);
+			} else if (key == "benabled") {
 				enabled = ParseBool(value, enabled);
 			} else if (key == "bprobelog") {
 				probeLog = ParseBool(value, probeLog);
