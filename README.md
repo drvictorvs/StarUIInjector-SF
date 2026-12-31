@@ -124,6 +124,8 @@ The picker works with the mouse; it needs the parser patch (`bPatchStarUIParser`
 
 The optional HUD feature adds a pictogram to the left of the name in a rollover prompt. It uses the same menu tick as the inventory integration. It reads the crosshair reference's base object and locates the activation widget in HUDMenu. It follows StarUI HUD's crosshair label, world label or loot list title, or the visible vanilla header. It does not replace a game SWF or change the action, key binding, or label. The HUD feature does not require the StarUI inventory tag table.
 
+The icon takes its look from the name beside it, so it follows the game, StarUI HUD's settings and any theme without a patch: the color of the letters (also when it changes, as for stealing or contraband), their opacity, and their drop shadow or glow. Draw the movies in white. In the loot list's header the color is on the loader itself, named SUII_ and the icon's name, and is only set when the name's color changes, so a theme can still put its own there.
+
 Use the separate [HUD] section in any rule file. The bundled defaults are in [Hud.ini](dist/Data/SFSE/Plugins/StarUIInjector/Hud.ini). The Lodge mission board is reference 00137573 with base object 00137579.
 
     [HUD]

@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <ranges>
 
 namespace SUII::Hud
 {
@@ -33,6 +34,8 @@ namespace SUII::Hud
 			std::string_view anchor;
 			int labelIndex{ -1 };
 			bool reported{};
+			std::array<double, 4> tint{ -1, -1, -1, -1 };  // the last one set, for this icon and label
+			std::unordered_set<std::string> filtered;      // the icons that have a label's shadow
 		};
 		State g_state;
 
@@ -222,6 +225,96 @@ namespace SUII::Hud
 			return a_clip.Invoke("getChildByName", &a_loader, &arg, 1) && a_loader.IsDisplayObject();
 		}
 
+		// ------------------------------------------------------------------ the label's look
+		// The icon takes its look from the label beside it, whatever sets it there (the game, StarUI HUD's
+		// settings, a theme): the color of its letters as they come out on screen, its opacity, and its
+		// shadow or glow.
+		constexpr std::array kMultipliers{ "redMultiplier", "greenMultiplier", "blueMultiplier", "alphaMultiplier" };
+		constexpr std::array kOffsets{ "redOffset", "greenOffset", "blueOffset", "alphaOffset" };
+
+		struct Color
+		{
+			std::array<double, 4> multiplier{}, offset{};
+		};
+
+		// What everything from the clip up to the stage does to its colors.
+		bool ColorOnScreen(const Value& a_clip, Color& a_color)
+		{
+			Value transform, color;
+			if (!a_clip.GetMember("transform", &transform) || !transform.IsObject() ||
+				!transform.GetMember("concatenatedColorTransform", &color) || !color.IsObject()) return false;
+			for (std::size_t i = 0; i < 4; ++i) {
+				a_color.multiplier[i] = Number(color, kMultipliers[i]);
+				a_color.offset[i] = Number(color, kOffsets[i]);
+			}
+			return true;
+		}
+
+		// The tint (red, green, blue, alpha) that gives a white shape on the widget the label's color.
+		bool LabelTint(Value& a_field, const Value& a_widget, std::array<double, 4>& a_tint)
+		{
+			Color label, widget;
+			if (!ColorOnScreen(a_field, label) || !ColorOnScreen(a_widget, widget)) return false;
+			Value format, color;
+			const Value first[]{ Value(0), Value(1) };
+			if (!a_field.Invoke("getTextFormat", &format, first, 2) || !format.IsObject() || !format.GetMember("color", &color) ||
+				!(color.IsUInt() || color.IsInt() || color.IsNumber())) {
+				format = a_field;
+			}
+			const auto rgb = static_cast<std::uint32_t>(std::clamp(Number(format, format.IsDisplayObject() ? "textColor" : "color"), 0.0, 16777215.0));
+			const std::array letters{ static_cast<double>(rgb >> 16), static_cast<double>((rgb >> 8) & 0xFF), static_cast<double>(rgb & 0xFF), 255.0 };
+			if (widget.multiplier[3] < 0.01) return false;  // faded out
+			for (std::size_t i = 0; i < 4; ++i) {
+				const auto shown = std::clamp(letters[i] * label.multiplier[i] + label.offset[i], 0.0, 255.0);
+				a_tint[i] = widget.multiplier[i] < 0.01 ? 1.0 :  // the widget paints everything one color
+				                                          std::clamp((shown - widget.offset[i]) / (widget.multiplier[i] * 255.0), 0.0, 1.0);
+			}
+			return true;
+		}
+
+		void SetTint(Root* a_root, const Value& a_clip, const std::array<double, 4>& a_tint)
+		{
+			Value transform, color;
+			const Value args[]{ Value(a_tint[0]), Value(a_tint[1]), Value(a_tint[2]), Value(a_tint[3]) };
+			a_root->CreateObject(&color, "flash.geom.ColorTransform", args, 4);
+			if (color.IsObject() && a_clip.GetMember("transform", &transform) && transform.IsObject()) {
+				transform.SetMember("colorTransform", color);
+			}
+		}
+
+		// Whether the game can draw every filter of a list on a clip: plain shadows and glows. It has no
+		// pipeline for inner or knocked out ones, bevels and gradients, and crashes on them.
+		bool PlainShadows(const Value& a_filters)
+		{
+			const auto count = Number(a_filters, "length");
+			for (int i = 0; i < count; ++i) {
+				Value filter, member;
+				if (!a_filters.GetMember(std::to_string(i), &filter) || !filter.IsObject()) return false;
+				for (const auto* name : { "inner", "knockout" }) {
+					if (!filter.GetMember(name, &member) || !member.IsBoolean() || member.GetBoolean()) return false;
+				}
+				if (filter.GetMember("hideObject", &member) && member.IsBoolean() && member.GetBoolean()) return false;
+			}
+			return count > 0;
+		}
+
+		// The filters on the label, or on what holds it and not the widget too: the nearest ones.
+		bool LabelShadow(const Value& a_field, const Value& a_widget, bool a_own, Value& a_filters)
+		{
+			Value node = a_field;
+			for (int i = 0; i < 8; ++i) {
+				Value filters, parent, holds;
+				if (node.GetMember("filters", &filters) && filters.IsArray() && Number(filters, "length") > 0) {
+					a_filters = filters;
+					return PlainShadows(filters);
+				}
+				if (a_own || !node.GetMember("parent", &parent) || !parent.IsDisplayObject() ||
+					!parent.Invoke("contains", &holds, &a_widget, 1) || !holds.IsBoolean() || holds.GetBoolean()) return false;
+				node = parent;
+			}
+			return false;
+		}
+
 		bool Load(Root* a_root, Value& a_clip, Value& a_loader, bool a_retry = false)
 		{
 			auto url = "StarUIInjector/HUD/" + g_state.icon + ".swf";
@@ -318,15 +411,16 @@ namespace SUII::Hud
 			return;
 		}
 		g_state.displayed = g_state.icon;
+		Value content;
+		if (!loader.GetMember("content", &content) || !content.IsDisplayObject()) {
+			if (g_state.pending == Clock::time_point{}) return;
+			if (Clock::now() - g_state.pending < 2s) return;
+			if (!g_state.retried && Load(root, clip, loader, true)) return;
+			REX::WARN("HUD: could not load {}.swf. Check Interface/StarUIInjector/HUD", g_state.icon);
+			g_state.icon.clear();
+			return;
+		}
 		if (g_state.pending != Clock::time_point{}) {
-			Value content;
-			if (!loader.GetMember("content", &content) || !content.IsObject()) {
-				if (Clock::now() - g_state.pending < 2s) return;
-				if (!g_state.retried && Load(root, clip, loader, true)) return;
-				REX::WARN("HUD: could not load {}.swf. Check Interface/StarUIInjector/HUD", g_state.icon);
-				g_state.icon.clear();
-				return;
-			}
 			g_state.pending = {};
 			if (Settings::Get().debugLog) REX::INFO("HUD: loaded {}.swf", g_state.icon);
 		}
@@ -336,8 +430,28 @@ namespace SUII::Hud
 		const auto height = Number(field, "textHeight") * sy;
 		const auto x = Number(bounds, "x");
 		const auto y = Number(bounds, "y");
-		if (g_state.positioned && anchor == g_state.anchor && width == g_state.width &&
-			height == g_state.height && x == g_state.x && y == g_state.y && sx == g_state.sx && sy == g_state.sy) return;
+		const bool placed = g_state.positioned && anchor == g_state.anchor;
+
+		// The color goes on the picture inside the loader, so it leaves the shadow (on the loader) alone,
+		// as the label's does. In the loot list's header it goes on the loader itself, where themes that
+		// color the icon themselves (by its name, SUII_<icon>) put theirs. It is only set when the label's
+		// changes, so theirs stays.
+		constexpr std::array white{ 1.0, 1.0, 1.0, 1.0 };
+		const bool           list = anchor == "StarUI LootList";
+		if (!placed) {
+			SetTint(root, list ? content : loader, white);
+			g_state.tint.fill(-1);
+		}
+		if (std::array<double, 4> tint{}; LabelTint(field, clip, tint) &&
+			std::ranges::any_of(std::views::iota(0, 4), [&](int i) { return std::abs(tint[i] - g_state.tint[i]) > 0.004; })) {
+			if (Settings::Get().debugLog && g_state.tint[0] < 0) {
+				REX::INFO("HUD: {} takes its label's color ({:.2f}, {:.2f}, {:.2f}), opacity {:.2f}", g_state.icon, tint[0], tint[1], tint[2], tint[3]);
+			}
+			SetTint(root, list ? loader : content, tint);
+			g_state.tint = tint;
+		}
+		if (placed && width == g_state.width && height == g_state.height && x == g_state.x && y == g_state.y &&
+			sx == g_state.sx && sy == g_state.sy) return;
 
 		// StarUI centers its entire content sprite, leaving its text left aligned.
 		// The vanilla field can instead center the text within a wider rectangle.
@@ -355,14 +469,27 @@ namespace SUII::Hud
 		const auto size = tagLabel ? 26.0 * sy : std::clamp(height, 10.0, 48.0);
 		const auto iconX = left - size - 4 * sx;
 		const auto iconY = tagLabel ? y - sy : y + 2 * sy + (height - size) / 2;
-		loader.SetMember("scaleX", Value(size / 64));
-		loader.SetMember("scaleY", Value(size / 64));
+		// The loader has the label's scale, and the picture the rest, so a shadow comes out as the label's.
+		const auto scale = list || sy <= 0 ? size / 64 : sy;
+		loader.SetMember("scaleX", Value(scale));
+		loader.SetMember("scaleY", Value(scale));
+		content.SetMember("scaleX", Value(size / 64 / scale));
+		content.SetMember("scaleY", Value(size / 64 / scale));
 		loader.SetMember("x", Value(iconX));
 		loader.SetMember("y", Value(iconY));
+		if (Value shadow; LabelShadow(field, clip, list, shadow)) {
+			loader.SetMember("filters", shadow);
+			g_state.filtered.insert(g_state.icon);
+		} else if (g_state.filtered.erase(g_state.icon)) {
+			Value none;
+			root->CreateArray(&none);
+			loader.SetMember("filters", none);
+		}
 		loader.SetMember("visible", Value(true));
 		if ((!g_state.positioned || g_state.anchor != anchor) && Settings::Get().debugLog) {
-			REX::INFO("HUD: {} on {} at ({:.1f}, {:.1f}), size {:.1f}, loader {:.1f} x {:.1f}, visible {}",
-				g_state.icon, anchor, iconX, iconY, size, Number(loader, "width"), Number(loader, "height"), Visible(loader));
+			REX::INFO("HUD: {} on {} at ({:.1f}, {:.1f}), size {:.1f}, loader {:.1f} x {:.1f}, visible {}, {}",
+				g_state.icon, anchor, iconX, iconY, size, Number(loader, "width"), Number(loader, "height"), Visible(loader),
+				g_state.filtered.contains(g_state.icon) ? "with its shadow" : "no shadow");
 		}
 		g_state.anchor = anchor;
 		g_state.width = width;
